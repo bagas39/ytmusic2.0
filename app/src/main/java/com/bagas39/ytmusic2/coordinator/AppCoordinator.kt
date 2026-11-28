@@ -17,6 +17,11 @@ import com.bagas39.ytmusic2.downloader.SongDownloader
 import com.bagas39.ytmusic2.lyrics.LyricsRepository
 import com.bagas39.ytmusic2.player.AudioQuality
 import com.bagas39.ytmusic2.player.OfflinePlayerManager
+import com.bagas39.ytmusic2.stats.AutoDownloadCandidate
+import com.bagas39.ytmusic2.stats.ListeningStatsManager
+import com.bagas39.ytmusic2.stats.ListeningStatsSummary
+import com.bagas39.ytmusic2.stats.SmartAutoDownloadMode
+import com.bagas39.ytmusic2.stats.StatsTimeWindow
 import com.bagas39.ytmusic2.webview.StreamMediaOptimizer
 import com.bagas39.ytmusic2.ui.dialog.AppDialogManager
 import com.bagas39.ytmusic2.ui.view.LyricsUiState
@@ -44,6 +49,7 @@ class AppCoordinator(private val activity: AppCompatActivity) {
     private lateinit var adSkipObserver: com.bagas39.ytmusic2.webview.AdSkipObserver
     private lateinit var streamOptimizer: StreamMediaOptimizer
     private lateinit var audioFxManager: AudioFxManager
+    private lateinit var listeningStats: ListeningStatsManager
     private lateinit var offlinePlayer: OfflinePlayerManager
     private lateinit var downloader: SongDownloader
     private lateinit var viewController: PlayerViewController
@@ -59,6 +65,9 @@ class AppCoordinator(private val activity: AppCompatActivity) {
     private var lastLoadedLyricsKey: String = ""
     private var lastLoadedLyricsDurationSec: Long = 0L
     private var lyricsRequestSeq: Long = 0L
+    private var isSmartDownloadDialogShowing: Boolean = false
+    private var pendingSmartDownloadCandidate: AutoDownloadCandidate? = null
+    private val inFlightSmartDownloadCheckKeys = mutableSetOf<String>()
 
     /**
      * Listener posisi detik lagu real-time untuk sinkronisasi lirik berjalan (karaoke mode)
@@ -92,14 +101,17 @@ class AppCoordinator(private val activity: AppCompatActivity) {
         viewController = PlayerViewController(activity)
         dialogManager = AppDialogManager(activity)
 
-        val initialPrefs = activity.getSharedPreferences("ytm_prefs", android.content.Context.MODE_PRIVATE)
-        val savedAdsTotal = initialPrefs.getInt("total_ads_skipped", 0)
-        var savedSecondsTotal = initialPrefs.getInt("total_ad_seconds_saved", 0)
-        if (savedSecondsTotal == 0 && savedAdsTotal > 0) {
-            savedSecondsTotal = savedAdsTotal * 15
-            initialPrefs.edit().putInt("total_ad_seconds_saved", savedSecondsTotal).apply()
+        listeningStats = ListeningStatsManager(activity).apply {
+            onAutoDownloadSuggested = { candidate, mode ->
+                activity.runOnUiThread {
+                    handleSmartAutoDownloadCandidate(candidate, mode)
+                }
+            }
         }
-        viewController.setInitialAdStats(savedAdsTotal, savedSecondsTotal)
+        val adStats = listeningStats.getAdStatsSnapshot()
+        viewController.setInitialAdStats(adStats.totalAdsSkipped, adStats.totalAdSecondsSaved)
+
+        val initialPrefs = activity.getSharedPreferences("ytm_prefs", android.content.Context.MODE_PRIVATE)
 
         val savedDataSaver = initialPrefs.getBoolean("data_saver_enabled", false)
         viewController.setDataSaverEnabled(savedDataSaver)
@@ -175,15 +187,14 @@ class AppCoordinator(private val activity: AppCompatActivity) {
         }
         adSkipObserver = com.bagas39.ytmusic2.webview.AdSkipObserver(webView).apply {
             onAdsSkipped = { count, durationSeconds ->
-                val prefs = activity.getSharedPreferences("ytm_prefs", android.content.Context.MODE_PRIVATE)
-                val updatedTotal = prefs.getInt("total_ads_skipped", 0) + count
-                val updatedSeconds = prefs.getInt("total_ad_seconds_saved", 0) + durationSeconds
-                prefs.edit()
-                    .putInt("total_ads_skipped", updatedTotal)
-                    .putInt("total_ad_seconds_saved", updatedSeconds)
-                    .apply()
+                val snapshot = listeningStats.recordAdsSkipped(count, durationSeconds)
                 activity.runOnUiThread {
-                    viewController.showAdSkippedPopup(count, durationSeconds, updatedTotal, updatedSeconds)
+                    viewController.showAdSkippedPopup(
+                        count,
+                        durationSeconds,
+                        snapshot.totalAdsSkipped,
+                        snapshot.totalAdSecondsSaved
+                    )
                 }
             }
         }
@@ -214,6 +225,14 @@ class AppCoordinator(private val activity: AppCompatActivity) {
                     streamOptimizer.updateTrackTitle(metadata.title)
 
                     if (!offlinePlayer.isOfflineActive) {
+                        listeningStats.onOnlineTrackStateChanged(
+                            title = metadata.title,
+                            artist = metadata.artist,
+                            isPlaying = metadata.isPlaying,
+                            positionMs = metadata.positionMs,
+                            durationMs = metadata.durationMs,
+                            videoId = webManager.getCurrentVideoId()
+                        )
                         syncLyricsMetaToView()
                         val shouldRefreshLyrics = viewController.isLyricsSheetVisible &&
                             (trackChanged || (metadata.durationMs > 0L && lastLoadedLyricsDurationSec == 0L))
@@ -232,6 +251,14 @@ class AppCoordinator(private val activity: AppCompatActivity) {
                         )
                     } else if (metadata.isPlaying) {
                         offlinePlayer.stop()
+                        listeningStats.onOnlineTrackStateChanged(
+                            title = metadata.title,
+                            artist = metadata.artist,
+                            isPlaying = metadata.isPlaying,
+                            positionMs = metadata.positionMs,
+                            durationMs = metadata.durationMs,
+                            videoId = webManager.getCurrentVideoId()
+                        )
                         syncLyricsMetaToView()
                         if (viewController.isLyricsSheetVisible) {
                             loadLyricsForCurrentTrack(forceRefresh = false)
@@ -253,6 +280,7 @@ class AppCoordinator(private val activity: AppCompatActivity) {
                     currentOnlinePositionMs = posMs
                     currentOnlineDurationMs = durMs
                     if (!offlinePlayer.isOfflineActive) {
+                        listeningStats.onOnlinePlaybackProgress(posMs, durMs)
                         viewController.updateLyricsPlaybackProgress(posMs, durMs)
                         onPlaybackProgress?.invoke(posMs, durMs)
                         if (durMs > 0L && viewController.isLyricsSheetVisible &&
@@ -271,6 +299,7 @@ class AppCoordinator(private val activity: AppCompatActivity) {
                 audioFxManager.attachToMediaPlayer(mp)
             }
             onTrackPrepared = { file, index, total, durationMs ->
+                listeningStats.onOfflineTrackPrepared(file.nameWithoutExtension, durationMs.toLong())
                 viewController.showOfflinePlayer(file.nameWithoutExtension, durationMs)
                 viewController.setOfflineHasLocalLyrics(LyricsRepository.hasLocalLyrics(file))
                 syncLyricsMetaToView()
@@ -287,6 +316,11 @@ class AppCoordinator(private val activity: AppCompatActivity) {
                 )
             }
             onPlaybackStateChanged = { isPlaying ->
+                listeningStats.onOfflinePlaybackStateChanged(
+                    isPlaying = isPlaying,
+                    positionMs = offlinePlayer.currentPositionMs,
+                    durationMs = offlinePlayer.currentDurationMs
+                )
                 viewController.updatePlayPauseButton(isPlaying)
                 syncLyricsMetaToView()
                 val song = offlinePlayer.currentSong
@@ -309,11 +343,13 @@ class AppCoordinator(private val activity: AppCompatActivity) {
             onProgressTick = { currentMs, totalMs ->
                 viewController.updateProgress(currentMs)
                 if (offlinePlayer.isOfflineActive) {
+                    listeningStats.onOfflinePlaybackProgress(currentMs.toLong(), totalMs.toLong())
                     viewController.updateLyricsPlaybackProgress(currentMs.toLong(), totalMs.toLong())
                     onPlaybackProgress?.invoke(currentMs.toLong(), totalMs.toLong())
                 }
             }
             onPlayerStopped = {
+                listeningStats.onOfflinePlayerStopped()
                 audioFxManager.detachOfflineEffects()
                 viewController.hideOfflinePlayer()
                 viewController.setOfflineHasLocalLyrics(false)
@@ -986,6 +1022,136 @@ class AppCoordinator(private val activity: AppCompatActivity) {
         audioFxManager.resetAll()
     }
 
+    // Statistik mendengar lokal & Smart Auto-Download
+
+    fun getListeningStatsSummary(
+        window: StatsTimeWindow = StatsTimeWindow.LAST_7_DAYS,
+        topLimit: Int = 5
+    ): ListeningStatsSummary {
+        return listeningStats.getSummary(window = window, topLimit = topLimit)
+    }
+
+    fun getSmartAutoDownloadMode(): SmartAutoDownloadMode {
+        return listeningStats.getSmartAutoDownloadMode()
+    }
+
+    fun setSmartAutoDownloadMode(mode: SmartAutoDownloadMode) {
+        listeningStats.setSmartAutoDownloadMode(mode)
+    }
+
+    fun clearListeningHistory(includeAdStats: Boolean = false) {
+        listeningStats.clearListeningHistory(includeAdStats = includeAdStats)
+        if (includeAdStats) {
+            viewController.setInitialAdStats(0, 0)
+        }
+    }
+
+    private fun handleSmartAutoDownloadCandidate(
+        candidate: AutoDownloadCandidate,
+        mode: SmartAutoDownloadMode
+    ) {
+        if (activity.isFinishing || activity.isDestroyed || mode == SmartAutoDownloadMode.OFF) {
+            return
+        }
+        if (!inFlightSmartDownloadCheckKeys.add(candidate.trackKey)) {
+            return
+        }
+
+        // Cek file duplikat offline di background thread sebelum memicu dialog atau unduhan otomatis.
+        kotlin.concurrent.thread(name = "ytm-smart-dl-check") {
+            val alreadyDownloaded = try {
+                downloader.findDuplicateFile(candidate.title) != null ||
+                    (candidate.artist.isNotBlank() &&
+                        downloader.findDuplicateFile("${candidate.artist} - ${candidate.title}") != null)
+            } catch (_: Exception) {
+                false
+            }
+
+            activity.runOnUiThread {
+                inFlightSmartDownloadCheckKeys.remove(candidate.trackKey)
+                if (alreadyDownloaded || activity.isFinishing || activity.isDestroyed) {
+                    return@runOnUiThread
+                }
+
+                if (mode == SmartAutoDownloadMode.AUTO && PermissionHelper.hasStoragePermission(activity)) {
+                    listeningStats.markAutoDownloadPromptShown(candidate.trackKey)
+                    startSmartAutoDownload(candidate, isAutomatic = true)
+                } else {
+                    if (isSmartDownloadDialogShowing) return@runOnUiThread
+                    isSmartDownloadDialogShowing = true
+                    listeningStats.markAutoDownloadPromptShown(candidate.trackKey)
+                    dialogManager.showSmartAutoDownloadDialog(
+                        title = candidate.title,
+                        artist = candidate.artist,
+                        playCount = candidate.playCount,
+                        onDownloadNow = { startSmartAutoDownload(candidate, isAutomatic = false) },
+                        onLater = {},
+                        onNeverForTrack = {
+                            listeningStats.dismissAutoDownloadForTrack(candidate.trackKey)
+                            Toast.makeText(
+                                activity,
+                                "Pengingat unduhan dimatikan untuk lagu ini",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        },
+                        onDismissed = { isSmartDownloadDialogShowing = false }
+                    )
+                }
+            }
+        }
+    }
+
+    private fun startSmartAutoDownload(candidate: AutoDownloadCandidate, isAutomatic: Boolean) {
+        if (!PermissionHelper.hasStoragePermission(activity)) {
+            pendingSmartDownloadCandidate = candidate
+            PermissionHelper.requestStoragePermission(activity)
+            return
+        }
+
+        downloader.downloadSong(
+            videoId = candidate.videoId,
+            title = candidate.title,
+            artist = candidate.artist,
+            forceDownload = false,
+            onStart = { displayTitle ->
+                val prefix = if (isAutomatic) "Smart Auto-Download: mulai mengunduh" else "Mulai mengunduh"
+                Toast.makeText(activity, "$prefix $displayTitle", Toast.LENGTH_SHORT).show()
+            },
+            onQueued = { displayTitle, queuePosition ->
+                Toast.makeText(activity, "Ditambahkan ke antrean (#$queuePosition): $displayTitle", Toast.LENGTH_SHORT).show()
+            },
+            onDuplicateFound = { existingFile ->
+                if (!isAutomatic) {
+                    dialogManager.showDuplicateConfirmDialog(
+                        existingFile = existingFile,
+                        onRedownload = { startDownloadProcess(forceDownload = true) },
+                        onPlayOffline = {
+                            webManager.pausePlayback()
+                            offlinePlayer.playSong(existingFile)
+                        }
+                    )
+                }
+            },
+            onSuccess = { displayTitle ->
+                Toast.makeText(activity, "Selesai unduh: $displayTitle", Toast.LENGTH_LONG).show()
+                offlinePlayer.setPlaylist(FileUtils.getOfflineAudioFiles())
+            },
+            onPartialSuccess = { _, savedFileName, warning ->
+                Toast.makeText(
+                    activity,
+                    "Lagu & lirik tersimpan ($savedFileName), namun konversi MP3 gagal: $warning",
+                    Toast.LENGTH_LONG
+                ).show()
+                offlinePlayer.setPlaylist(FileUtils.getOfflineAudioFiles())
+            },
+            onError = { _, error ->
+                if (!isAutomatic) {
+                    Toast.makeText(activity, error, Toast.LENGTH_LONG).show()
+                }
+            }
+        )
+    }
+
     // Lifecycle dan back handlers
 
     fun onResume() {
@@ -997,6 +1163,9 @@ class AppCoordinator(private val activity: AppCompatActivity) {
     }
 
     fun onPause() {
+        if (::listeningStats.isInitialized) {
+            listeningStats.flushAndPersist()
+        }
         streamOptimizer.setWindowFocused(false)
         webManager.injectBypassScript()
         adSkipObserver.injectObserverScript()
@@ -1005,6 +1174,9 @@ class AppCoordinator(private val activity: AppCompatActivity) {
     }
 
     fun onStop() {
+        if (::listeningStats.isInitialized) {
+            listeningStats.flushAndPersist()
+        }
         streamOptimizer.setWindowFocused(false)
         webManager.injectBypassScript()
         adSkipObserver.injectObserverScript()
@@ -1013,6 +1185,9 @@ class AppCoordinator(private val activity: AppCompatActivity) {
     }
 
     fun onDestroy() {
+        if (::listeningStats.isInitialized) {
+            listeningStats.flushAndPersist()
+        }
         cancelSleepTimer()
         MusicBackgroundService.controlCallback = null
         MusicBackgroundService.seekCallback = null
@@ -1061,8 +1236,15 @@ class AppCoordinator(private val activity: AppCompatActivity) {
     ) {
         if (requestCode == PermissionHelper.STORAGE_PERMISSION_REQUEST) {
             if (grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
-                startDownloadProcess()
+                val pending = pendingSmartDownloadCandidate
+                pendingSmartDownloadCandidate = null
+                if (pending != null) {
+                    startSmartAutoDownload(pending, isAutomatic = false)
+                } else {
+                    startDownloadProcess()
+                }
             } else {
+                pendingSmartDownloadCandidate = null
                 Toast.makeText(activity, "Izin penyimpanan ditolak", Toast.LENGTH_SHORT).show()
             }
         }

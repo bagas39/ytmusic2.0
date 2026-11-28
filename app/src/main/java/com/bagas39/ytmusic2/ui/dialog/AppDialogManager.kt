@@ -33,6 +33,32 @@ class AppDialogManager(private val context: Context) {
     }
 
     /**
+     * Dialog tawaran Smart Auto-Download saat lagu daring diputar lebih dari 3 kali.
+     */
+    fun showSmartAutoDownloadDialog(
+        title: String,
+        artist: String,
+        playCount: Int,
+        onDownloadNow: () -> Unit,
+        onLater: () -> Unit,
+        onNeverForTrack: () -> Unit,
+        onDismissed: () -> Unit = {}
+    ) {
+        val trackLabel = if (artist.isNotBlank()) "$artist - $title" else title
+        AlertDialog.Builder(context)
+            .setTitle("Unduh untuk Mode Offline?")
+            .setMessage(
+                "Kamu sudah memutar \"$trackLabel\" sebanyak $playCount kali.\n\n" +
+                    "Unduh lagu ini sekarang supaya pemutaran berikutnya lebih hemat kuota dan bisa diputar offline?"
+            )
+            .setPositiveButton("Unduh Sekarang") { _, _ -> onDownloadNow() }
+            .setNeutralButton("Nanti") { _, _ -> onLater() }
+            .setNegativeButton("Jangan Ingatkan") { _, _ -> onNeverForTrack() }
+            .setOnDismissListener { onDismissed() }
+            .show()
+    }
+
+    /**
      * Dialog daftar lagu offline atau dialog kosong jika belum ada file.
      */
     fun showOfflineFilesDialog(
