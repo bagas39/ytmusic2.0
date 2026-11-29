@@ -270,4 +270,14 @@ class ListeningStatsStoreTest {
         assertEquals("1 jam", ListeningStatsFormatter.formatListenDuration(3_600_000L))
         assertEquals("1 jam 30 menit", ListeningStatsFormatter.formatListenDuration(5_400_000L))
     }
+
+    @Test
+    fun formatCompactSecondsFormatsZeroSecondsMinutesAndHours() {
+        assertEquals("0d", ListeningStatsFormatter.formatCompactSeconds(0))
+        assertEquals("0d", ListeningStatsFormatter.formatCompactSeconds(-5))
+        assertEquals("45d", ListeningStatsFormatter.formatCompactSeconds(45))
+        assertEquals("1m 30d", ListeningStatsFormatter.formatCompactSeconds(90))
+        assertEquals("2m", ListeningStatsFormatter.formatCompactSeconds(120))
+        assertEquals("1j 1m", ListeningStatsFormatter.formatCompactSeconds(3660))
+    }
 }

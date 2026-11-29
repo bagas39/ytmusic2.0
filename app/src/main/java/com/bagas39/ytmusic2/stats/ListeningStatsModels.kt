@@ -106,4 +106,17 @@ object ListeningStatsFormatter {
             "$hours jam"
         }
     }
+
+    fun formatCompactSeconds(totalSeconds: Int): String {
+        val safe = totalSeconds.coerceAtLeast(0)
+        if (safe < 60) return "${safe}d"
+        val hours = safe / 3600
+        val minutes = (safe % 3600) / 60
+        val seconds = safe % 60
+        return when {
+            hours > 0 -> "${hours}j ${minutes}m"
+            seconds > 0 -> "${minutes}m ${seconds}d"
+            else -> "${minutes}m"
+        }
+    }
 }

@@ -65,6 +65,7 @@ class AppCoordinator(private val activity: AppCompatActivity) {
     private var lastLoadedLyricsKey: String = ""
     private var lastLoadedLyricsDurationSec: Long = 0L
     private var lyricsRequestSeq: Long = 0L
+    private var selectedWrappedWindow: StatsTimeWindow = StatsTimeWindow.LAST_7_DAYS
     private var isSmartDownloadDialogShowing: Boolean = false
     private var pendingSmartDownloadCandidate: AutoDownloadCandidate? = null
     private val inFlightSmartDownloadCheckKeys = mutableSetOf<String>()
@@ -110,6 +111,7 @@ class AppCoordinator(private val activity: AppCompatActivity) {
         }
         val adStats = listeningStats.getAdStatsSnapshot()
         viewController.setInitialAdStats(adStats.totalAdsSkipped, adStats.totalAdSecondsSaved)
+        refreshWrappedSummary()
 
         val initialPrefs = activity.getSharedPreferences("ytm_prefs", android.content.Context.MODE_PRIVATE)
 
@@ -195,6 +197,9 @@ class AppCoordinator(private val activity: AppCompatActivity) {
                         snapshot.totalAdsSkipped,
                         snapshot.totalAdSecondsSaved
                     )
+                    if (viewController.isWrappedSheetVisible) {
+                        refreshWrappedSummary()
+                    }
                 }
             }
         }
@@ -414,6 +419,28 @@ class AppCoordinator(private val activity: AppCompatActivity) {
         viewController.onAudioFxResetClicked = {
             audioFxManager.resetAll()
             Toast.makeText(activity, "Audio FX direset ke Normal", Toast.LENGTH_SHORT).show()
+        }
+        viewController.onControlMenuOpened = {
+            refreshWrappedSummary(StatsTimeWindow.LAST_7_DAYS)
+        }
+        viewController.onWrappedClicked = {
+            refreshWrappedSummary()
+            viewController.showWrappedSheet()
+        }
+        viewController.onWrappedWindowSelected = { window ->
+            refreshWrappedSummary(window)
+        }
+        viewController.onSmartAutoDownloadModeSelected = { mode ->
+            listeningStats.setSmartAutoDownloadMode(mode)
+            refreshWrappedSummary()
+            Toast.makeText(activity, "Smart Auto-Download: ${mode.displayName}", Toast.LENGTH_SHORT).show()
+        }
+        viewController.onClearListeningHistoryClicked = {
+            dialogManager.showClearListeningHistoryDialog {
+                clearListeningHistory(includeAdStats = false)
+                refreshWrappedSummary()
+                Toast.makeText(activity, "Riwayat putaran berhasil direset", Toast.LENGTH_SHORT).show()
+            }
         }
         viewController.onOfflineClicked = { showOfflineFiles() }
         viewController.onSleepTimerClicked = { showSleepTimerOptions() }
@@ -1046,6 +1073,13 @@ class AppCoordinator(private val activity: AppCompatActivity) {
         }
     }
 
+    private fun refreshWrappedSummary(window: StatsTimeWindow = selectedWrappedWindow) {
+        selectedWrappedWindow = window
+        if (::listeningStats.isInitialized && ::viewController.isInitialized) {
+            viewController.updateWrappedSummary(listeningStats.getSummary(window = window, topLimit = 5))
+        }
+    }
+
     private fun handleSmartAutoDownloadCandidate(
         candidate: AutoDownloadCandidate,
         mode: SmartAutoDownloadMode
@@ -1207,6 +1241,10 @@ class AppCoordinator(private val activity: AppCompatActivity) {
         }
         if (viewController.isShieldStatsSheetVisible) {
             viewController.hideShieldStatsSheet()
+            return true
+        }
+        if (viewController.isWrappedSheetVisible) {
+            viewController.hideWrappedSheet()
             return true
         }
         if (viewController.isControlMenuSheetVisible) {

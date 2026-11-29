@@ -58,12 +58,14 @@ import androidx.compose.ui.unit.sp
 import com.bagas39.ytmusic2.audiofx.AudioFxState
 import com.bagas39.ytmusic2.audiofx.EqualizerPreset
 import com.bagas39.ytmusic2.player.AudioQuality
+import com.bagas39.ytmusic2.stats.ListeningStatsFormatter
+import com.bagas39.ytmusic2.stats.ListeningStatsSummary
 import com.bagas39.ytmusic2.ui.theme.YtmPalette
 import com.bagas39.ytmusic2.util.FormatUtils
 import kotlinx.coroutines.delay
 
 /**
- * Hub menu kontrol audio terpusat (Audio FX Studio, Sleep Timer, dan Kualitas Audio)
+ * Hub menu kontrol audio terpusat (Audio FX Studio, Music Wrapped, Sleep Timer, dan Kualitas Audio)
  * agar pengaturan pemutaran mudah diakses tanpa memenuhi baris dock utama.
  */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -71,10 +73,12 @@ import kotlinx.coroutines.delay
 fun ControlMenuSheet(
     visible: Boolean,
     audioFxState: AudioFxState,
+    wrappedSummary: ListeningStatsSummary,
     sleepTimerRemainingMs: Long,
     audioQuality: AudioQuality,
     onDismiss: () -> Unit,
     onOpenAudioFx: () -> Unit,
+    onOpenWrapped: () -> Unit,
     onOpenSleepTimer: () -> Unit,
     onAudioQualitySelected: (AudioQuality) -> Unit
 ) {
@@ -113,6 +117,15 @@ fun ControlMenuSheet(
         if (audioFxState.equalizerPreset != EqualizerPreset.FLAT) add("EQ ${audioFxState.equalizerPreset.displayName}")
         if (audioFxState.volumeNormalizerEnabled) add("Normalizer")
     }.joinToString(" · ")
+    val wrappedSubtitle = when {
+        wrappedSummary.totalPlays > 0 -> {
+            "7 hari: ${ListeningStatsFormatter.formatListenDuration(wrappedSummary.totalListenMs)} · ${wrappedSummary.totalPlays} putaran"
+        }
+        wrappedSummary.allTimeTotalPlays > 0 -> {
+            "Total: ${ListeningStatsFormatter.formatListenDuration(wrappedSummary.allTimeTotalListenMs)} · ${wrappedSummary.allTimeTotalPlays} putaran"
+        }
+        else -> "Statistik dengar lokal dan Smart Auto-Download"
+    }
     val isTimerActive = sleepTimerRemainingMs > 0L
     val timerSummary = if (isTimerActive) {
         "Aktif · Sisa ${FormatUtils.formatDuration(sleepTimerRemainingMs.toInt())}"
@@ -177,7 +190,7 @@ fun ControlMenuSheet(
                         )
                         Spacer(modifier = Modifier.height(2.dp))
                         Text(
-                            text = "Audio FX, sleep timer, dan kualitas audio",
+                            text = "Audio FX, Music Wrapped, sleep timer, dan kualitas audio",
                             color = YtmPalette.TextMuted,
                             fontSize = 12.sp,
                             maxLines = 1,
@@ -229,6 +242,17 @@ fun ControlMenuSheet(
                         onClick = {
                             onDismiss()
                             onOpenAudioFx()
+                        }
+                    )
+
+                    MenuActionTile(
+                        title = "Music Wrapped",
+                        subtitle = wrappedSubtitle,
+                        isHighlighted = false,
+                        contentDescriptionText = "Buka Music Wrapped, $wrappedSubtitle",
+                        onClick = {
+                            onDismiss()
+                            onOpenWrapped()
                         }
                     )
 

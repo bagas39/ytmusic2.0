@@ -201,6 +201,21 @@ class AppDialogManager(private val context: Context) {
     }
 
     /**
+     * Dialog konfirmasi sebelum menghapus riwayat putaran lokal dari Music Wrapped.
+     */
+    fun showClearListeningHistoryDialog(onConfirmClear: () -> Unit) {
+        AlertDialog.Builder(context)
+            .setTitle("Reset Riwayat Putaran?")
+            .setMessage(
+                "Top 5 lagu, top artis, dan total waktu dengar lokal akan dikosongkan. " +
+                    "Statistik blokir iklan YTM Shield tetap dipertahankan."
+            )
+            .setPositiveButton("Reset") { _, _ -> onConfirmClear() }
+            .setNegativeButton("Batal", null)
+            .show()
+    }
+
+    /**
      * Dialog konfirmasi sebelum menghapus file lagu offline secara permanen.
      */
     fun showDeleteConfirmDialog(

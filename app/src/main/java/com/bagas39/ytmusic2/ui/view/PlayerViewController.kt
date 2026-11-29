@@ -77,6 +77,10 @@ import com.bagas39.ytmusic2.audiofx.EqualizerPreset
 import com.bagas39.ytmusic2.audiofx.SpeedPreset
 import com.bagas39.ytmusic2.player.AudioQuality
 import com.bagas39.ytmusic2.player.RepeatMode
+import com.bagas39.ytmusic2.stats.ListeningStatsFormatter
+import com.bagas39.ytmusic2.stats.ListeningStatsSummary
+import com.bagas39.ytmusic2.stats.SmartAutoDownloadMode
+import com.bagas39.ytmusic2.stats.StatsTimeWindow
 import com.bagas39.ytmusic2.ui.theme.YtmPalette
 import com.bagas39.ytmusic2.ui.theme.YtmTheme
 import com.bagas39.ytmusic2.util.FormatUtils
@@ -126,6 +130,8 @@ class PlayerViewController(private val rootView: View) {
     private var offlineHasLocalLyricsState by mutableStateOf(false)
     private var audioFxSheetVisibleState by mutableStateOf(false)
     private var audioFxState by mutableStateOf(AudioFxState())
+    private var wrappedSheetVisibleState by mutableStateOf(false)
+    private var wrappedSummaryState by mutableStateOf(emptyWrappedSummary())
 
     // Hoisted Events / Callbacks
     var onPreviousClicked: (() -> Unit)? = null
@@ -152,6 +158,11 @@ class PlayerViewController(private val rootView: View) {
     var onAudioFxEqualizerBandChanged: ((bandIndex: Int, gainDb: Float) -> Unit)? = null
     var onAudioFxNormalizerToggled: ((Boolean) -> Unit)? = null
     var onAudioFxResetClicked: (() -> Unit)? = null
+    var onControlMenuOpened: (() -> Unit)? = null
+    var onWrappedClicked: (() -> Unit)? = null
+    var onWrappedWindowSelected: ((StatsTimeWindow) -> Unit)? = null
+    var onSmartAutoDownloadModeSelected: ((SmartAutoDownloadMode) -> Unit)? = null
+    var onClearListeningHistoryClicked: (() -> Unit)? = null
 
     val isOfflinePlayerVisible: Boolean
         get() = offlineVisibleState
@@ -168,6 +179,9 @@ class PlayerViewController(private val rootView: View) {
     val isShieldStatsSheetVisible: Boolean
         get() = shieldStatsSheetVisibleState
 
+    val isWrappedSheetVisible: Boolean
+        get() = wrappedSheetVisibleState
+
     init {
         setupComposeContent()
     }
@@ -182,10 +196,12 @@ class PlayerViewController(private val rootView: View) {
                 ControlMenuSheet(
                     visible = controlMenuSheetVisibleState,
                     audioFxState = audioFxState,
+                    wrappedSummary = wrappedSummaryState,
                     sleepTimerRemainingMs = sleepTimerRemainingMsState,
                     audioQuality = audioQualityState,
                     onDismiss = { controlMenuSheetVisibleState = false },
                     onOpenAudioFx = { onAudioFxClicked?.invoke() },
+                    onOpenWrapped = { onWrappedClicked?.invoke() },
                     onOpenSleepTimer = { onSleepTimerClicked?.invoke() },
                     onAudioQualitySelected = { quality ->
                         audioQualityState = quality
@@ -235,23 +251,22 @@ class PlayerViewController(private val rootView: View) {
                     onVolumeNormalizerToggled = { enabled -> onAudioFxNormalizerToggled?.invoke(enabled) },
                     onResetAll = { onAudioFxResetClicked?.invoke() }
                 )
+                PersonalMusicWrappedSheet(
+                    visible = wrappedSheetVisibleState,
+                    summary = wrappedSummaryState,
+                    onDismiss = { wrappedSheetVisibleState = false },
+                    onSelectWindow = { window -> onWrappedWindowSelected?.invoke(window) },
+                    onSelectSmartAutoDownloadMode = { mode ->
+                        onSmartAutoDownloadModeSelected?.invoke(mode)
+                    },
+                    onClearHistoryClicked = { onClearListeningHistoryClicked?.invoke() }
+                )
             }
         }
     }
 
-    private fun formatSavedTime(totalSeconds: Int): String {
-        if (totalSeconds < 60) return "${totalSeconds}d"
-        val hours = totalSeconds / 3600
-        val minutes = (totalSeconds % 3600) / 60
-        val seconds = totalSeconds % 60
-        return if (hours > 0) {
-            "${hours}j ${minutes}m"
-        } else if (seconds > 0) {
-            "${minutes}m ${seconds}d"
-        } else {
-            "${minutes}m"
-        }
-    }
+    private fun formatSavedTime(totalSeconds: Int): String =
+        ListeningStatsFormatter.formatCompactSeconds(totalSeconds)
 
     @OptIn(ExperimentalFoundationApi::class)
     @Composable
@@ -691,11 +706,14 @@ class PlayerViewController(private val rootView: View) {
                                 DockQuickButton(
                                     label = "Menu",
                                     icon = DockIconType.MENU,
-                                    isActive = controlMenuSheetVisibleState || audioFxSheetVisibleState,
+                                    isActive = controlMenuSheetVisibleState || audioFxSheetVisibleState || wrappedSheetVisibleState,
                                     hasIndicatorDot = hasActiveMenuSettings,
-                                    contentDescription = "Buka menu pengaturan, Audio FX, kualitas audio, dan sleep timer",
+                                    contentDescription = "Buka menu pengaturan, Audio FX, Music Wrapped, kualitas audio, dan sleep timer",
                                     modifier = Modifier.weight(1f),
-                                    onClick = { controlMenuSheetVisibleState = true }
+                                    onClick = {
+                                        onControlMenuOpened?.invoke()
+                                        controlMenuSheetVisibleState = true
+                                    }
                                 )
                             }
 
@@ -1073,6 +1091,38 @@ class PlayerViewController(private val rootView: View) {
 
     fun hideShieldStatsSheet() {
         shieldStatsSheetVisibleState = false
+    }
+
+    fun showWrappedSheet() {
+        wrappedSheetVisibleState = true
+    }
+
+    fun hideWrappedSheet() {
+        wrappedSheetVisibleState = false
+    }
+
+    fun updateWrappedSummary(summary: ListeningStatsSummary) {
+        wrappedSummaryState = summary
+    }
+
+    private fun emptyWrappedSummary(): ListeningStatsSummary {
+        return ListeningStatsSummary(
+            window = StatsTimeWindow.LAST_7_DAYS,
+            totalListenMs = 0L,
+            totalPlays = 0,
+            uniqueTracksCount = 0,
+            uniqueArtistsCount = 0,
+            topTracks = emptyList(),
+            topArtists = emptyList(),
+            adsSkipped = 0,
+            adSecondsSaved = 0,
+            allTimeTotalListenMs = 0L,
+            allTimeTotalPlays = 0,
+            allTimeAdsSkipped = 0,
+            allTimeAdSecondsSaved = 0,
+            smartAutoDownloadMode = SmartAutoDownloadMode.SUGGEST,
+            smartAutoDownloadThreshold = 4
+        )
     }
 
     fun setLyricsUiState(state: LyricsUiState) {
