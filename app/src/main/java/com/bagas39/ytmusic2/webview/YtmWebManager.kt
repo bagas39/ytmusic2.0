@@ -19,6 +19,7 @@ class YtmWebManager(private val webView: KeepAliveWebView) {
     var onPlaybackProgressChanged: ((positionMs: Long, durationMs: Long) -> Unit)? = null
     var onTitleDetected: ((String) -> Unit)? = null
     var onPageLifecycleInject: (() -> Unit)? = null
+    var onOpenOfflineRequested: (() -> Unit)? = null
 
     @Volatile
     private var currentDomVideoId: String? = null
@@ -166,6 +167,16 @@ class YtmWebManager(private val webView: KeepAliveWebView) {
                 }
                 onPlaybackProgressChanged?.invoke(safePos, safeDur)
             }
+
+            @JavascriptInterface
+            fun onRetryLoad() {
+                webView.post { loadHome() }
+            }
+
+            @JavascriptInterface
+            fun onOpenOffline() {
+                webView.post { onOpenOfflineRequested?.invoke() }
+            }
         }, "AndroidBridge")
     }
 
@@ -227,6 +238,30 @@ class YtmWebManager(private val webView: KeepAliveWebView) {
                 return super.shouldInterceptRequest(view, request)
             }
 
+            override fun onReceivedError(
+                view: WebView?,
+                request: WebResourceRequest?,
+                error: android.webkit.WebResourceError?
+            ) {
+                if (request?.isForMainFrame != true) return
+                val failedUrl = request.url?.toString().orEmpty()
+                if (!failedUrl.startsWith("http")) return
+                val errorCode = error?.errorCode ?: 0
+                val isNetworkError = errorCode == WebViewClient.ERROR_HOST_LOOKUP ||
+                    errorCode == WebViewClient.ERROR_CONNECT ||
+                    errorCode == WebViewClient.ERROR_TIMEOUT ||
+                    errorCode == WebViewClient.ERROR_IO
+                if (!isNetworkError) return
+                val desc = error?.description?.toString().orEmpty()
+                view?.loadDataWithBaseURL(
+                    null,
+                    buildOfflineErrorHtml(desc),
+                    "text/html",
+                    "UTF-8",
+                    null
+                )
+            }
+
             override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
                 super.onPageStarted(view, url, favicon)
                 val targetUrl = url.orEmpty()
@@ -236,17 +271,125 @@ class YtmWebManager(private val webView: KeepAliveWebView) {
                     view?.loadUrl("https://music.youtube.com/")
                     return
                 }
+                if (!targetUrl.startsWith("http")) return
                 onPageLifecycleInject?.invoke()
                 injectBypassScript()
             }
 
             override fun onPageFinished(view: WebView?, url: String?) {
                 super.onPageFinished(view, url)
+                val targetUrl = url.orEmpty()
+                if (!targetUrl.startsWith("http")) return
                 onPageLifecycleInject?.invoke()
                 injectBypassScript()
                 captureCurrentSong()
             }
         }
+    }
+
+    private fun buildOfflineErrorHtml(errorDetail: String): String {
+        val escapedDetail = errorDetail
+            .replace("&", "&amp;")
+            .replace("<", "&lt;")
+            .replace(">", "&gt;")
+            .replace("\"", "&quot;")
+            .replace("'", "&#39;")
+        val detailBlock = if (escapedDetail.isNotBlank()) {
+            "<p class=\"detail\">Detail: $escapedDetail</p>"
+        } else {
+            ""
+        }
+        return """
+            <!DOCTYPE html>
+            <html lang="id">
+            <head>
+            <meta charset="utf-8" />
+            <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+            <style>
+              * { box-sizing: border-box; }
+              html, body {
+                margin: 0;
+                padding: 0;
+                width: 100%;
+                min-height: 100%;
+                background: #0A0A0A;
+                color: #F1F1F1;
+                font-family: Roboto, sans-serif;
+              }
+              .wrap {
+                min-height: 100vh;
+                padding: 32px 24px;
+                display: flex;
+                align-items: center;
+                justify-content: center;
+              }
+              .card {
+                width: 100%;
+                max-width: 420px;
+                background: #1C1C1C;
+                border: 1px solid #292929;
+                border-radius: 16px;
+                padding: 24px 20px;
+              }
+              h1 {
+                margin: 0 0 8px 0;
+                font-size: 19px;
+                line-height: 1.35;
+                color: #F1F1F1;
+              }
+              p {
+                margin: 0 0 14px 0;
+                font-size: 14px;
+                line-height: 1.5;
+                color: #C2C2C2;
+              }
+              .detail {
+                font-size: 12px;
+                color: #8E8E8E;
+                word-break: break-word;
+              }
+              .actions {
+                display: flex;
+                gap: 10px;
+                margin-top: 18px;
+                flex-wrap: wrap;
+              }
+              button {
+                flex: 1 1 140px;
+                min-height: 44px;
+                border-radius: 10px;
+                font-size: 14px;
+                font-weight: 600;
+                cursor: pointer;
+                padding: 10px 14px;
+              }
+              .primary {
+                background: #D4002A;
+                color: #FFFFFF;
+                border: 1px solid #FF4D6D;
+              }
+              .secondary {
+                background: #181818;
+                color: #F1F1F1;
+                border: 1px solid #525252;
+              }
+            </style>
+            </head>
+            <body>
+              <div class="wrap">
+                <div class="card">
+                  <h1>Tidak dapat memuat YouTube Music</h1>
+                  <p>Periksa koneksi internet Anda, lalu coba muat ulang atau buka lagu yang sudah tersimpan di perangkat.</p>
+                  $detailBlock
+                  <div class="actions">
+                    <button type="button" class="primary" onclick="if (window.AndroidBridge && AndroidBridge.onRetryLoad) AndroidBridge.onRetryLoad();">Coba Lagi</button>
+                    <button type="button" class="secondary" onclick="if (window.AndroidBridge && AndroidBridge.onOpenOffline) AndroidBridge.onOpenOffline();">Putar Lagu Offline</button>
+                  </div>
+                </div>
+              </div>
+            </body>
+            </html>
+        """.trimIndent()
     }
 
     fun loadHome() {
@@ -528,37 +671,45 @@ class YtmWebManager(private val webView: KeepAliveWebView) {
                 } catch (e) {}
             }
 
-            // Intercept API /youtubei/v1/player to strip adPlacements at network layer
-            if (!window._hasPlayerFetchInterceptor) {
+            // Intercept API /youtubei/v1/player to strip adPlacements at network layer (ES5 Promise syntax for API 24 WebView compatibility)
+            if (!window._hasPlayerFetchInterceptor && typeof window.fetch === 'function') {
                 window._hasPlayerFetchInterceptor = true;
                 var origFetch = window.fetch;
-                window.fetch = async function() {
-                    var response = await origFetch.apply(this, arguments);
-                    try {
-                        var url = arguments[0];
-                        var urlStr = (typeof url === 'string') ? url : (url && url.url ? url.url : '');
-                        if (response.ok && urlStr.indexOf('/youtubei/v1/player') !== -1) {
-                            var clone = response.clone();
-                            var data = await clone.json();
-                            if (data && (data.adPlacements || data.playerAds || data.adSlots)) {
-                                (window._ytmStrippedPayloads = window._ytmStrippedPayloads || []).push({
-                                    p: data.playerAds, a: data.adPlacements, s: data.adSlots
-                                });
-                                delete data.adPlacements;
-                                delete data.playerAds;
-                                delete data.adSlots;
-                                var newHeaders = new Headers(response.headers);
-                                newHeaders.delete('content-encoding');
-                                newHeaders.delete('content-length');
-                                return new Response(JSON.stringify(data), {
-                                    status: response.status,
-                                    statusText: response.statusText,
-                                    headers: newHeaders
+                window.fetch = function() {
+                    var args = arguments;
+                    var url = args[0];
+                    var urlStr = (typeof url === 'string') ? url : (url && url.url ? url.url : '');
+                    return origFetch.apply(this, args).then(function(response) {
+                        try {
+                            if (response && response.ok && urlStr.indexOf('/youtubei/v1/player') !== -1) {
+                                var clone = response.clone();
+                                return clone.json().then(function(data) {
+                                    try {
+                                        if (data && (data.adPlacements || data.playerAds || data.adSlots)) {
+                                            (window._ytmStrippedPayloads = window._ytmStrippedPayloads || []).push({
+                                                p: data.playerAds, a: data.adPlacements, s: data.adSlots
+                                            });
+                                            delete data.adPlacements;
+                                            delete data.playerAds;
+                                            delete data.adSlots;
+                                            var newHeaders = new Headers(response.headers);
+                                            newHeaders.delete('content-encoding');
+                                            newHeaders.delete('content-length');
+                                            return new Response(JSON.stringify(data), {
+                                                status: response.status,
+                                                statusText: response.statusText,
+                                                headers: newHeaders
+                                            });
+                                        }
+                                    } catch (e) {}
+                                    return response;
+                                }, function() {
+                                    return response;
                                 });
                             }
-                        }
-                    } catch (e) {}
-                    return response;
+                        } catch (e) {}
+                        return response;
+                    });
                 };
             }
 
@@ -1044,20 +1195,24 @@ class YtmWebManager(private val webView: KeepAliveWebView) {
 
             // MutationObserver untuk deteksi kelas ad-showing, tombol Prev, dan elemen dialog secara instant (0ms)
             if (!window._ytmAdObserver) {
-                try {
-                    window._ytmAdObserver = new MutationObserver(function() {
-                        skipAdsFast();
-                        injectPrevButton();
-                        checkYouThere();
-                        dismissPromos();
-                    });
-                    window._ytmAdObserver.observe(document.body || document.documentElement, {
-                        childList: true,
-                        subtree: true,
-                        attributes: true,
-                        attributeFilter: ['class', 'dialog', 'open']
-                    });
-                } catch (e) {}
+                var obsTarget = document.body || document.documentElement;
+                if (obsTarget) {
+                    try {
+                        var adObs = new MutationObserver(function() {
+                            skipAdsFast();
+                            injectPrevButton();
+                            checkYouThere();
+                            dismissPromos();
+                        });
+                        adObs.observe(obsTarget, {
+                            childList: true,
+                            subtree: true,
+                            attributes: true,
+                            attributeFilter: ['class', 'dialog', 'open']
+                        });
+                        window._ytmAdObserver = adObs;
+                    } catch (e) {}
+                }
             }
 
             if (window._ytmBypassInterval) {

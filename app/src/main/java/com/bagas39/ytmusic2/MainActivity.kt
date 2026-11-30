@@ -3,6 +3,8 @@ package com.bagas39.ytmusic2
 import android.os.Bundle
 import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
+import androidx.appcompat.app.AppCompatDelegate
+import androidx.core.view.WindowCompat
 import com.bagas39.ytmusic2.coordinator.AppCoordinator
 
 class MainActivity : AppCompatActivity() {
@@ -10,8 +12,18 @@ class MainActivity : AppCompatActivity() {
     private lateinit var coordinator: AppCoordinator
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_YES)
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
+
+        @Suppress("DEPRECATION")
+        window.statusBarColor = 0xFF0A0A0A.toInt()
+        @Suppress("DEPRECATION")
+        window.navigationBarColor = 0xFF0A0A0A.toInt()
+        WindowCompat.getInsetsController(window, window.decorView).apply {
+            isAppearanceLightStatusBars = false
+            isAppearanceLightNavigationBars = false
+        }
 
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
             val refreshRate = display?.mode?.refreshRate ?: 60.0f

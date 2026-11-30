@@ -886,11 +886,11 @@ private fun LyricsEmptyState(
         )
         Spacer(modifier = Modifier.height(18.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            LyricsFocusOutlinedButton(
+            LyricsFocusPrimaryButton(
                 text = "Cari Manual",
                 onClick = onOpenManualSearch
             )
-            LyricsFocusPrimaryButton(
+            LyricsFocusOutlinedButton(
                 text = "Tutup",
                 onClick = onDismiss
             )

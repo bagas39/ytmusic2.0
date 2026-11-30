@@ -313,7 +313,7 @@ class PlayerViewController(private val rootView: View) {
                     shape = RoundedCornerShape(8.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(min = if (isDockExpanded) 28.dp else 38.dp)
+                        .heightIn(min = 44.dp)
                         .pointerInput(Unit) {
                             detectVerticalDragGestures { _, dragAmount ->
                                 if (dragAmount > 12) {

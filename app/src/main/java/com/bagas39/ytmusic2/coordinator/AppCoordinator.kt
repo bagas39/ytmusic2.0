@@ -205,6 +205,11 @@ class AppCoordinator(private val activity: AppCompatActivity) {
         }
 
         webManager = YtmWebManager(webView).apply {
+            onOpenOfflineRequested = {
+                activity.runOnUiThread {
+                    showOfflineFiles()
+                }
+            }
             onPageLifecycleInject = {
                 adSkipObserver.injectObserverScript()
                 streamOptimizer.injectOptimizerScript()

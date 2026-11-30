@@ -351,17 +351,21 @@ class StreamMediaOptimizer(private val webView: WebView) {
                 syncVisualizerDom();
 
                 if (!window._hasVisualizerObserver) {
-                    window._hasVisualizerObserver = true;
-                    var obs = new MutationObserver(function() {
-                        if (window._ytmSyncVisualizerDom) {
-                            window._ytmSyncVisualizerDom();
-                        }
-                    });
-                    var targetLayout = document.querySelector('ytmusic-app-layout') || document.body;
-                    obs.observe(targetLayout, { attributes: true, attributeFilter: ['player-page-open', 'player-ui-state'] });
-                    var pp = document.querySelector('ytmusic-player-page');
-                    if (pp) {
-                        obs.observe(pp, { attributes: true, attributeFilter: ['player-page-open', 'player-page-ui-state', 'video-mode'] });
+                    var targetLayout = document.querySelector('ytmusic-app-layout') || document.body || document.documentElement;
+                    if (targetLayout) {
+                        try {
+                            var obs = new MutationObserver(function() {
+                                if (window._ytmSyncVisualizerDom) {
+                                    window._ytmSyncVisualizerDom();
+                                }
+                            });
+                            obs.observe(targetLayout, { attributes: true, attributeFilter: ['player-page-open', 'player-ui-state'] });
+                            var pp = document.querySelector('ytmusic-player-page');
+                            if (pp) {
+                                obs.observe(pp, { attributes: true, attributeFilter: ['player-page-open', 'player-page-ui-state', 'video-mode'] });
+                            }
+                            window._hasVisualizerObserver = true;
+                        } catch (e) {}
                     }
                 }
 
@@ -376,54 +380,62 @@ class StreamMediaOptimizer(private val webView: WebView) {
                     }, 1500);
                 }
 
-                if (!window._hasQualityFetchInterceptor) {
+                if (!window._hasQualityFetchInterceptor && typeof window.fetch === 'function') {
                     window._hasQualityFetchInterceptor = true;
                     var origFetch = window.fetch;
-                    window.fetch = async function() {
-                        var response = await origFetch.apply(this, arguments);
-                        try {
-                            var url = arguments[0];
-                            var urlStr = (typeof url === 'string') ? url : (url && url.url ? url.url : '');
-                            if (response.ok && urlStr.indexOf('/youtubei/v1/player') !== -1) {
-                                var targetQ = window._ytmAudioQuality || 'AUTO';
-                                if (targetQ !== 'AUTO') {
-                                    var clone = response.clone();
-                                    var data = await clone.json();
-                                    if (data && data.streamingData && Array.isArray(data.streamingData.adaptiveFormats)) {
-                                        var formats = data.streamingData.adaptiveFormats;
-                                        var audioFormats = formats.filter(function(f) {
-                                            return f.mimeType && f.mimeType.indexOf('audio/') === 0;
-                                        });
-                                        var videoFormats = formats.filter(function(f) {
-                                            return !f.mimeType || f.mimeType.indexOf('audio/') !== 0;
-                                        });
+                    window.fetch = function() {
+                        var args = arguments;
+                        var url = args[0];
+                        var urlStr = (typeof url === 'string') ? url : (url && url.url ? url.url : '');
+                        return origFetch.apply(this, args).then(function(response) {
+                            try {
+                                if (response && response.ok && urlStr.indexOf('/youtubei/v1/player') !== -1) {
+                                    var targetQ = window._ytmAudioQuality || 'AUTO';
+                                    if (targetQ !== 'AUTO') {
+                                        var clone = response.clone();
+                                        return clone.json().then(function(data) {
+                                            try {
+                                                if (data && data.streamingData && Array.isArray(data.streamingData.adaptiveFormats)) {
+                                                    var formats = data.streamingData.adaptiveFormats;
+                                                    var audioFormats = formats.filter(function(f) {
+                                                        return f.mimeType && f.mimeType.indexOf('audio/') === 0;
+                                                    });
+                                                    var videoFormats = formats.filter(function(f) {
+                                                        return !f.mimeType || f.mimeType.indexOf('audio/') !== 0;
+                                                    });
 
-                                        if (targetQ === 'HIGH') {
-                                            audioFormats.sort(function(a, b) { return (b.bitrate || 0) - (a.bitrate || 0); });
-                                        } else if (targetQ === 'LOW') {
-                                            audioFormats.sort(function(a, b) { return (a.bitrate || 0) - (b.bitrate || 0); });
-                                        } else if (targetQ === 'NORMAL') {
-                                            audioFormats.sort(function(a, b) {
-                                                var diffA = Math.abs((a.bitrate || 0) - 128000);
-                                                var diffB = Math.abs((b.bitrate || 0) - 128000);
-                                                return diffA - diffB;
-                                            });
-                                        }
+                                                    if (targetQ === 'HIGH') {
+                                                        audioFormats.sort(function(a, b) { return (b.bitrate || 0) - (a.bitrate || 0); });
+                                                    } else if (targetQ === 'LOW') {
+                                                        audioFormats.sort(function(a, b) { return (a.bitrate || 0) - (b.bitrate || 0); });
+                                                    } else if (targetQ === 'NORMAL') {
+                                                        audioFormats.sort(function(a, b) {
+                                                            var diffA = Math.abs((a.bitrate || 0) - 128000);
+                                                            var diffB = Math.abs((b.bitrate || 0) - 128000);
+                                                            return diffA - diffB;
+                                                        });
+                                                    }
 
-                                        data.streamingData.adaptiveFormats = audioFormats.concat(videoFormats);
-                                        var newHeaders = new Headers(response.headers);
-                                        newHeaders.delete('content-encoding');
-                                        newHeaders.delete('content-length');
-                                        return new Response(JSON.stringify(data), {
-                                            status: response.status,
-                                            statusText: response.statusText,
-                                            headers: newHeaders
+                                                    data.streamingData.adaptiveFormats = audioFormats.concat(videoFormats);
+                                                    var newHeaders = new Headers(response.headers);
+                                                    newHeaders.delete('content-encoding');
+                                                    newHeaders.delete('content-length');
+                                                    return new Response(JSON.stringify(data), {
+                                                        status: response.status,
+                                                        statusText: response.statusText,
+                                                        headers: newHeaders
+                                                    });
+                                                }
+                                            } catch (e) {}
+                                            return response;
+                                        }, function() {
+                                            return response;
                                         });
                                     }
                                 }
-                            }
-                        } catch (e) {}
-                        return response;
+                            } catch (e) {}
+                            return response;
+                        });
                     };
                 }
             })();

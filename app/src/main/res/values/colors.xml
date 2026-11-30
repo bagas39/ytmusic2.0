@@ -7,4 +7,10 @@
     <color name="teal_700">#FF018786</color>
     <color name="black">#FF000000</color>
     <color name="white">#FFFFFFFF</color>
+    <color name="ytm_obsidian_bg">#FF0A0A0A</color>
+    <color name="ytm_surface_dialog">#FF161616</color>
+    <color name="ytm_crimson_primary">#FFD4002A</color>
+    <color name="ytm_crimson_accent">#FFFF859B</color>
+    <color name="ytm_text_primary">#FFF1F1F1</color>
+    <color name="ytm_text_secondary">#FFC2C2C2</color>
 </resources>

@@ -1,5 +1,26 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
 
-    <style name="Theme.Ytmusic2" parent="android:Theme.Material.Light.NoActionBar" />
+    <style name="Theme.Ytmusic2" parent="Theme.MaterialComponents.NoActionBar">
+        <item name="colorPrimary">@color/ytm_crimson_primary</item>
+        <item name="colorPrimaryVariant">@color/ytm_obsidian_bg</item>
+        <item name="colorOnPrimary">@color/white</item>
+        <item name="colorSecondary">@color/ytm_crimson_accent</item>
+        <item name="android:colorBackground">@color/ytm_obsidian_bg</item>
+        <item name="android:windowBackground">@color/ytm_obsidian_bg</item>
+        <item name="android:statusBarColor">@color/ytm_obsidian_bg</item>
+        <item name="android:navigationBarColor">@color/ytm_obsidian_bg</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="alertDialogTheme">@style/ThemeOverlay.Ytmusic2.AlertDialog</item>
+        <item name="android:alertDialogTheme">@style/ThemeOverlay.Ytmusic2.AlertDialog</item>
+    </style>
+
+    <style name="ThemeOverlay.Ytmusic2.AlertDialog" parent="ThemeOverlay.MaterialComponents.Dialog.Alert">
+        <item name="colorSurface">@color/ytm_surface_dialog</item>
+        <item name="android:colorBackground">@color/ytm_surface_dialog</item>
+        <item name="colorPrimary">@color/ytm_crimson_accent</item>
+        <item name="colorAccent">@color/ytm_crimson_accent</item>
+        <item name="android:textColorPrimary">@color/ytm_text_primary</item>
+        <item name="android:textColorSecondary">@color/ytm_text_secondary</item>
+    </style>
 </resources>
