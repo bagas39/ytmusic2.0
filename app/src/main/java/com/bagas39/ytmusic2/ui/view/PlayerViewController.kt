@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.view.View
+import android.view.ViewGroup
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -95,6 +96,8 @@ class PlayerViewController(private val rootView: View) {
     constructor(activity: Activity) : this(activity.findViewById<View>(android.R.id.content))
 
     private val composeControlDock: ComposeView = rootView.findViewById(R.id.composeControlDock)
+    private val mainContentContainer: ViewGroup? = rootView.findViewById(R.id.mainContentContainer)
+    private val composeAmbientOverlay: ComposeView? = rootView.findViewById(R.id.composeAmbientOverlay)
 
     private var offlineVisibleState by mutableStateOf(false)
     private var offlineTitleState by mutableStateOf("Memutar File Offline")
@@ -132,6 +135,9 @@ class PlayerViewController(private val rootView: View) {
     private var audioFxState by mutableStateOf(AudioFxState())
     private var wrappedSheetVisibleState by mutableStateOf(false)
     private var wrappedSummaryState by mutableStateOf(emptyWrappedSummary())
+    private var ambientModeVisibleState by mutableStateOf(false)
+    private var ambientArtworkSourceState by mutableStateOf("")
+    private var ambientIsOfflineModeState by mutableStateOf(false)
 
     // Hoisted Events / Callbacks
     var onPreviousClicked: (() -> Unit)? = null
@@ -163,6 +169,7 @@ class PlayerViewController(private val rootView: View) {
     var onWrappedWindowSelected: ((StatsTimeWindow) -> Unit)? = null
     var onSmartAutoDownloadModeSelected: ((SmartAutoDownloadMode) -> Unit)? = null
     var onClearListeningHistoryClicked: (() -> Unit)? = null
+    var onAmbientModeClicked: (() -> Unit)? = null
 
     val isOfflinePlayerVisible: Boolean
         get() = offlineVisibleState
@@ -182,6 +189,9 @@ class PlayerViewController(private val rootView: View) {
     val isWrappedSheetVisible: Boolean
         get() = wrappedSheetVisibleState
 
+    val isAmbientModeVisible: Boolean
+        get() = ambientModeVisibleState
+
     init {
         setupComposeContent()
     }
@@ -200,6 +210,7 @@ class PlayerViewController(private val rootView: View) {
                     sleepTimerRemainingMs = sleepTimerRemainingMsState,
                     audioQuality = audioQualityState,
                     onDismiss = { controlMenuSheetVisibleState = false },
+                    onOpenAmbientMode = { onAmbientModeClicked?.invoke() },
                     onOpenAudioFx = { onAudioFxClicked?.invoke() },
                     onOpenWrapped = { onWrappedClicked?.invoke() },
                     onOpenSleepTimer = { onSleepTimerClicked?.invoke() },
@@ -261,6 +272,33 @@ class PlayerViewController(private val rootView: View) {
                     },
                     onClearHistoryClicked = { onClearListeningHistoryClicked?.invoke() }
                 )
+            }
+        }
+
+        composeAmbientOverlay?.apply {
+            setViewCompositionStrategy(
+                ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed
+            )
+            setContent {
+                YtmTheme {
+                    OledAmbientModeOverlay(
+                        visible = ambientModeVisibleState,
+                        trackTitle = lyricsTrackTitleState,
+                        trackArtist = lyricsTrackArtistState,
+                        artworkSource = ambientArtworkSourceState,
+                        isOfflineMode = ambientIsOfflineModeState,
+                        isPlaying = lyricsIsPlayingState,
+                        currentPositionMs = lyricsPositionMsState,
+                        durationMs = lyricsDurationMsState,
+                        lyricsUiState = lyricsContentState,
+                        onDismiss = { setAmbientModeVisible(false) },
+                        onPrevious = { onPreviousClicked?.invoke() },
+                        onPlayPause = { onPlayPauseClicked?.invoke() },
+                        onNext = { onNextClicked?.invoke() },
+                        onSeekTo = { positionMs -> onLyricsSeekTo?.invoke(positionMs) },
+                        onRetryLyrics = { onLyricsRetryClicked?.invoke() }
+                    )
+                }
             }
         }
     }
@@ -1101,6 +1139,29 @@ class PlayerViewController(private val rootView: View) {
         wrappedSheetVisibleState = false
     }
 
+    fun showAmbientMode() {
+        setAmbientModeVisible(true)
+    }
+
+    fun hideAmbientMode() {
+        setAmbientModeVisible(false)
+    }
+
+    private fun setAmbientModeVisible(visible: Boolean) {
+        ambientModeVisibleState = visible
+        composeAmbientOverlay?.visibility = if (visible) View.VISIBLE else View.GONE
+        mainContentContainer?.importantForAccessibility = if (visible) {
+            View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        } else {
+            View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+        }
+        mainContentContainer?.descendantFocusability = if (visible) {
+            ViewGroup.FOCUS_BLOCK_DESCENDANTS
+        } else {
+            ViewGroup.FOCUS_AFTER_DESCENDANTS
+        }
+    }
+
     fun updateWrappedSummary(summary: ListeningStatsSummary) {
         wrappedSummaryState = summary
     }
@@ -1138,13 +1199,17 @@ class PlayerViewController(private val rootView: View) {
         artist: String,
         isPlaying: Boolean,
         positionMs: Long,
-        durationMs: Long
+        durationMs: Long,
+        artworkSource: String = ambientArtworkSourceState,
+        isOfflineMode: Boolean = ambientIsOfflineModeState
     ) {
         lyricsTrackTitleState = title
         lyricsTrackArtistState = artist
         lyricsIsPlayingState = isPlaying
         lyricsPositionMsState = positionMs.coerceAtLeast(0L)
         lyricsDurationMsState = durationMs.coerceAtLeast(0L)
+        ambientArtworkSourceState = artworkSource
+        ambientIsOfflineModeState = isOfflineMode
     }
 
     fun updateLyricsPlaybackProgress(positionMs: Long, durationMs: Long) {

@@ -1,26 +1,42 @@
 <?xml version="1.0" encoding="utf-8"?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="#0F0F0F"
-    android:orientation="vertical">
+    android:background="#000000">
 
-    <!-- Layar YouTube Music (Murni XML untuk stabilitas penuh WebView & Background Bypass) -->
-    <com.bagas39.ytmusic2.KeepAliveWebView
-        android:id="@+id/webViewYoutubeMusic"
+    <LinearLayout
+        android:id="@+id/mainContentContainer"
         android:layout_width="match_parent"
-        android:layout_height="0dp"
-        android:layout_weight="1"
-        android:focusable="true"
-        android:focusableInTouchMode="true"
-        android:nextFocusDown="@+id/composeControlDock" />
+        android:layout_height="match_parent"
+        android:background="#0F0F0F"
+        android:orientation="vertical">
 
-    <!-- Panel Kontrol & Offline Player Modern (Jetpack Compose Material 3) -->
+        <!-- Layar YouTube Music (Murni XML untuk stabilitas penuh WebView & Background Bypass) -->
+        <com.bagas39.ytmusic2.KeepAliveWebView
+            android:id="@+id/webViewYoutubeMusic"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1"
+            android:focusable="true"
+            android:focusableInTouchMode="true"
+            android:nextFocusDown="@+id/composeControlDock" />
+
+        <!-- Panel Kontrol & Offline Player Modern (Jetpack Compose Material 3) -->
+        <androidx.compose.ui.platform.ComposeView
+            android:id="@+id/composeControlDock"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:descendantFocusability="afterDescendants"
+            android:nextFocusUp="@+id/webViewYoutubeMusic" />
+
+    </LinearLayout>
+
     <androidx.compose.ui.platform.ComposeView
-        android:id="@+id/composeControlDock"
+        android:id="@+id/composeAmbientOverlay"
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:descendantFocusability="afterDescendants"
-        android:nextFocusUp="@+id/webViewYoutubeMusic" />
+        android:layout_height="match_parent"
+        android:clickable="true"
+        android:focusable="true"
+        android:visibility="gone" />
 
-</LinearLayout>
+</FrameLayout>

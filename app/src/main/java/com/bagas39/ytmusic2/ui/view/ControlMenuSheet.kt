@@ -77,6 +77,7 @@ fun ControlMenuSheet(
     sleepTimerRemainingMs: Long,
     audioQuality: AudioQuality,
     onDismiss: () -> Unit,
+    onOpenAmbientMode: () -> Unit,
     onOpenAudioFx: () -> Unit,
     onOpenWrapped: () -> Unit,
     onOpenSleepTimer: () -> Unit,
@@ -190,7 +191,7 @@ fun ControlMenuSheet(
                         )
                         Spacer(modifier = Modifier.height(2.dp))
                         Text(
-                            text = "Audio FX, Music Wrapped, sleep timer, dan kualitas audio",
+                            text = "Mode Ambient, Audio FX, Music Wrapped, sleep timer, dan kualitas audio",
                             color = YtmPalette.TextMuted,
                             fontSize = 12.sp,
                             maxLines = 1,
@@ -234,6 +235,17 @@ fun ControlMenuSheet(
                         .padding(horizontal = 16.dp, vertical = 14.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
+                    MenuActionTile(
+                        title = "Mode Ambient & Mobil",
+                        subtitle = "Layar penuh AMOLED, piringan sampul, lirik aktif, dan kontrol besar",
+                        isHighlighted = false,
+                        contentDescriptionText = "Buka Mode Ambient dan Mobil layar penuh AMOLED",
+                        onClick = {
+                            onDismiss()
+                            onOpenAmbientMode()
+                        }
+                    )
+
                     MenuActionTile(
                         title = "Audio FX Studio",
                         subtitle = fxSummary,

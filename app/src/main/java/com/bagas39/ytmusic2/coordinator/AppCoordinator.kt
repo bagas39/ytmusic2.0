@@ -57,6 +57,7 @@ class AppCoordinator(private val activity: AppCompatActivity) {
 
     private var currentOnlineTitle: String = ""
     private var currentOnlineArtist: String = ""
+    private var currentOnlineArtworkUrl: String = ""
     private var currentOnlineIsPlaying: Boolean = false
     private var currentOnlinePositionMs: Long = 0L
     private var currentOnlineDurationMs: Long = 0L
@@ -229,6 +230,7 @@ class AppCoordinator(private val activity: AppCompatActivity) {
                     val trackChanged = currentOnlineTitle != metadata.title || currentOnlineArtist != metadata.artist
                     currentOnlineTitle = metadata.title
                     currentOnlineArtist = metadata.artist
+                    currentOnlineArtworkUrl = metadata.artworkUrl
                     currentOnlineIsPlaying = metadata.isPlaying
                     currentOnlinePositionMs = metadata.positionMs
                     currentOnlineDurationMs = metadata.durationMs
@@ -244,7 +246,7 @@ class AppCoordinator(private val activity: AppCompatActivity) {
                             videoId = webManager.getCurrentVideoId()
                         )
                         syncLyricsMetaToView()
-                        val shouldRefreshLyrics = viewController.isLyricsSheetVisible &&
+                        val shouldRefreshLyrics = (viewController.isLyricsSheetVisible || viewController.isAmbientModeVisible) &&
                             (trackChanged || (metadata.durationMs > 0L && lastLoadedLyricsDurationSec == 0L))
                         if (shouldRefreshLyrics) {
                             loadLyricsForCurrentTrack(forceRefresh = false)
@@ -270,7 +272,7 @@ class AppCoordinator(private val activity: AppCompatActivity) {
                             videoId = webManager.getCurrentVideoId()
                         )
                         syncLyricsMetaToView()
-                        if (viewController.isLyricsSheetVisible) {
+                        if (viewController.isLyricsSheetVisible || viewController.isAmbientModeVisible) {
                             loadLyricsForCurrentTrack(forceRefresh = false)
                         }
                         updatePlaybackNotification(
@@ -293,7 +295,7 @@ class AppCoordinator(private val activity: AppCompatActivity) {
                         listeningStats.onOnlinePlaybackProgress(posMs, durMs)
                         viewController.updateLyricsPlaybackProgress(posMs, durMs)
                         onPlaybackProgress?.invoke(posMs, durMs)
-                        if (durMs > 0L && viewController.isLyricsSheetVisible &&
+                        if (durMs > 0L && (viewController.isLyricsSheetVisible || viewController.isAmbientModeVisible) &&
                             currentOnlineTitle.isNotBlank() && lastLoadedLyricsDurationSec == 0L
                         ) {
                             loadLyricsForCurrentTrack(forceRefresh = false)
@@ -313,7 +315,7 @@ class AppCoordinator(private val activity: AppCompatActivity) {
                 viewController.showOfflinePlayer(file.nameWithoutExtension, durationMs)
                 viewController.setOfflineHasLocalLyrics(LyricsRepository.hasLocalLyrics(file))
                 syncLyricsMetaToView()
-                if (viewController.isLyricsSheetVisible) {
+                if (viewController.isLyricsSheetVisible || viewController.isAmbientModeVisible) {
                     loadLyricsForCurrentTrack(forceRefresh = false)
                 }
                 updatePlaybackNotification(
@@ -364,7 +366,7 @@ class AppCoordinator(private val activity: AppCompatActivity) {
                 viewController.hideOfflinePlayer()
                 viewController.setOfflineHasLocalLyrics(false)
                 syncLyricsMetaToView()
-                if (viewController.isLyricsSheetVisible) {
+                if (viewController.isLyricsSheetVisible || viewController.isAmbientModeVisible) {
                     lastLoadedLyricsKey = ""
                     lastLoadedLyricsDurationSec = 0L
                     loadLyricsForCurrentTrack(forceRefresh = false)
@@ -432,6 +434,7 @@ class AppCoordinator(private val activity: AppCompatActivity) {
             refreshWrappedSummary()
             viewController.showWrappedSheet()
         }
+        viewController.onAmbientModeClicked = { openAmbientMode() }
         viewController.onWrappedWindowSelected = { window ->
             refreshWrappedSummary(window)
         }
@@ -580,7 +583,9 @@ class AppCoordinator(private val activity: AppCompatActivity) {
                 artist = cleanArtist,
                 isPlaying = offlinePlayer.isPlaying,
                 positionMs = offlinePlayer.currentPositionMs,
-                durationMs = offlinePlayer.currentDurationMs
+                durationMs = offlinePlayer.currentDurationMs,
+                artworkSource = offlineSong.absolutePath,
+                isOfflineMode = true
             )
         } else {
             viewController.updateLyricsTrackMeta(
@@ -588,7 +593,9 @@ class AppCoordinator(private val activity: AppCompatActivity) {
                 artist = currentOnlineArtist,
                 isPlaying = currentOnlineIsPlaying,
                 positionMs = currentOnlinePositionMs,
-                durationMs = currentOnlineDurationMs
+                durationMs = currentOnlineDurationMs,
+                artworkSource = currentOnlineArtworkUrl,
+                isOfflineMode = false
             )
         }
     }
@@ -596,6 +603,12 @@ class AppCoordinator(private val activity: AppCompatActivity) {
     private fun openLyricsSheet() {
         syncLyricsMetaToView()
         viewController.showLyricsSheet()
+        loadLyricsForCurrentTrack(forceRefresh = false)
+    }
+
+    private fun openAmbientMode() {
+        syncLyricsMetaToView()
+        viewController.showAmbientMode()
         loadLyricsForCurrentTrack(forceRefresh = false)
     }
 
@@ -1240,6 +1253,10 @@ class AppCoordinator(private val activity: AppCompatActivity) {
     }
 
     fun handleBackPressed(): Boolean {
+        if (viewController.isAmbientModeVisible) {
+            viewController.hideAmbientMode()
+            return true
+        }
         if (viewController.isAudioFxSheetVisible) {
             viewController.hideAudioFxSheet()
             return true
