@@ -1,149 +1,240 @@
-# YTMusic 2.0
+<div align="center">
 
-<p align="left">
-  <a href="https://github.com/bagas39/ytmusic2.0/releases"><img src="https://img.shields.io/github/v/tag/bagas39/ytmusic2.0?color=007ec6&label=Release&logo=github&style=flat-square" alt="Latest Release"></a>
-  <a href="https://github.com/bagas39/ytmusic2.0/actions/workflows/build.yml"><img src="https://img.shields.io/github/actions/workflow/status/bagas39/ytmusic2.0/build.yml?branch=main&label=Build&style=flat-square&logo=githubactions&logoColor=white" alt="Build Status"></a>
-  <a href="https://www.gnu.org/licenses/gpl-3.0"><img src="https://img.shields.io/badge/License-GPL%20v3.0-blue?style=flat-square&logo=gnu&logoColor=white" alt="License"></a>
-  <a href="https://developer.android.com"><img src="https://img.shields.io/badge/Platform-Android%207.0%2B-3DDC84?style=flat-square&logo=android&logoColor=white" alt="Platform"></a>
-  <a href="https://github.com/bagas39/ytmusic2.0/releases"><img src="https://img.shields.io/github/downloads/bagas39/ytmusic2.0/total?logo=googleplay&logoColor=white&label=Downloads&color=orange&style=flat-square" alt="Downloads"></a>
+<h1>YTMusic 2.0</h1>
+
+<p><strong>Open-source YouTube Music client for Android 7.0+ and Android TV with background playback, ad skipping, synced karaoke lyrics, offline MP3 downloads, Audio FX, and OLED Ambient &amp; Car Mode.</strong></p>
+
+<p>
+  <a href="https://github.com/bagas39/ytmusic2.0/releases"><img src="https://img.shields.io/github/v/tag/bagas39/ytmusic2.0?color=D4002A&labelColor=181818&label=Release&logo=github&logoColor=white&style=flat-square" alt="Latest Release"></a>
+  <a href="https://github.com/bagas39/ytmusic2.0/actions/workflows/build.yml"><img src="https://img.shields.io/github/actions/workflow/status/bagas39/ytmusic2.0/build.yml?branch=main&labelColor=181818&label=Build&logo=githubactions&logoColor=white&style=flat-square" alt="Build Status"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0--only-181818?labelColor=D4002A&style=flat-square&logo=gnu&logoColor=white" alt="License: GPL-3.0-only"></a>
+  <a href="https://developer.android.com"><img src="https://img.shields.io/badge/Android-7.0%2B%20%7C%20API%2024--37-2E7D32?labelColor=181818&style=flat-square&logo=android&logoColor=white" alt="Android 7.0+ (API 24-37)"></a>
+  <a href="https://github.com/bagas39/ytmusic2.0/releases"><img src="https://img.shields.io/github/downloads/bagas39/ytmusic2.0/total?color=444444&labelColor=181818&label=Downloads&logo=googleplay&logoColor=white&style=flat-square" alt="Total Downloads"></a>
 </p>
 
-A fast, lightweight, and privacy-respecting YouTube Music client for Android. Built from the ground up to solve the most frustrating limitations of streaming on mobile: sudden playback stops when locking the screen, disruptive ads, and restricted offline access. 
+<p>
+  <a href="https://github.com/bagas39/ytmusic2.0/releases/latest"><img src="https://img.shields.io/badge/Download%20Latest%20APK-v1.3.0-D4002A?labelColor=181818&style=for-the-badge&logo=android&logoColor=white" alt="Download Latest APK v1.3.0"></a>
+</p>
 
-By combining a customized Chromium WebView runtime with native Android background services and an on-device `yt-dlp` extraction engine, **YTMusic 2.0** brings true background playback, seamless ad skipping, and lossless local MP3 downloads directly into your hands without requiring accounts, paid subscriptions, or root permissions.
+<p>
+  <a href="#what-is-ytmusic-20">Overview</a> ·
+  <a href="#key-features">Features</a> ·
+  <a href="#how-does-ytmusic-20-compare-to-official-youtube-music">Comparison</a> ·
+  <a href="#how-to-install-ytmusic-20-on-android">Install</a> ·
+  <a href="#architecture-and-how-it-works">Architecture</a> ·
+  <a href="#frequently-asked-questions">FAQ</a> ·
+  <a href="#license">License</a>
+</p>
 
----
-
-## 🎯 Overview & Key Highlights
-
-Most mobile browsers and wrapper apps struggle with persistent playback because Android aggressively freezes background WebViews to conserve power. YTMusic 2.0 overcomes this limitation through custom low-level view handling and process immunity techniques, ensuring your music keeps playing uninterrupted whether you are multitasking, gaming, or turning your screen off.
-
-### 📊 Feature Comparison
-
-| Feature / Capability | Official YouTube Music (Free) | Official YouTube Music (Premium) | YTMusic 2.0 |
-| :--- | :---: | :---: | :---: |
-| **Background Playback (Screen Off / Minimized)** | ❌ Pauses immediately | ✅ Included | ✅ **Unrestricted Background Playback (Lifecycle & KeepAlive Bypass)** |
-| **Ad-Free Listening** | ❌ Frequent interruptions | ✅ Ad-free stream | ✅ **Zero-Flicker Interception (Deep Payload & Network Sanitization)** |
-| **Ad-Blocker Stats & Telemetry** | ❌ | ❌ | ✅ **Deep Payload Ad Auditor (1 vs 2 stacked ads, time & data saved)** |
-| **Data Saver (Mode Hemat Kuota)** | ⚠️ Limited | ⚠️ Limited | ✅ **Menghemat kuota internet hingga 80% dengan mematikan beban video, digantikan animasi gelombang musik yang ringan dan hemat baterai** |
-| **Mini Player Navigation** | ⚠️ Play/Pause & Next only | ⚠️ Play/Pause & Next only | ✅ **Tombol Previous (`⏮`) diinjeksi langsung ke mini player mweb dengan navigasi antrean instan** |
-| **Audio Quality Selector** | ⚠️ Fixed 128 kbps | ✅ Up to 256 kbps | ✅ **Pemilih bitrate multi-tingkat (Auto, Rendah 48k, Normal 128k, Tinggi 256k) untuk streaming & unduhan** |
-| **Local Audio Downloads** | ❌ Not available | ⚠️ DRM-locked cache only | ✅ **Direct MP3 on-device extraction via yt-dlp & FFmpeg** |
-| **Download Queue (FIFO)** | ❌ | ⚠️ Sequential only | ✅ **Automatic background download queue with progress reporting** |
-| **Built-in Offline Player** | ❌ | ⚠️ Sandboxed in-app only | ✅ **Interactive Player (Scrubbing SeekBar, Shuffle & Repeat modes)** |
-| **System & Wearable Controls** | ⚠️ Limited | ✅ Media controls | ✅ **Full MediaSessionCompat (Smartwatches, TWS buttons, lockscreen)** |
-| **Audio Safeguard (Headphone Disconnect)** | ⚠️ System default | ⚠️ System default | ✅ **Auto-Pause on Disconnect (ACTION_AUDIO_BECOMING_NOISY)** |
-| **Sleep Timer** | ❌ | ⚠️ Sleep timer menu | ✅ **Custom Sleep Timer (Presets + Custom minutes + Live countdown)** |
-| **Login Requirement** | Required for playlists | Required | 🔓 **Optional (Listen anonymously or sign in with your account)** |
-| **Cost & Freedom** | Free with heavy restrictions | Paid monthly subscription | **100% Free & Open Source (GPL-3.0)** |
+</div>
 
 ---
 
-## 📥 Getting Started
+## What is YTMusic 2.0?
 
-1. Head over to the [Releases](https://github.com/bagas39/ytmusic2.0/releases) tab.
-2. Grab the latest `app-debug.apk` (or `app-release.apk`).
-3. Tap the downloaded file to install on your Android device (*Enable "Install Unknown Apps" for your browser/file manager if prompted*).
-4. Launch the app, pick your favorite track, and enjoy continuous playback even with your screen locked.
+**YTMusic 2.0** (`v1.3.0`) is an open-source Android and Android TV YouTube Music player built for devices running Android 7.0 Nougat (API 24) through Android 17 (API 37). It combines a Chromium `KeepAliveWebView` runtime with a native Android foreground playback service and an embedded `yt-dlp` plus `FFmpeg` pipeline, allowing continuous screen-off listening, ad skipping, real-time synced `.lrc` karaoke lyrics, local MP3 extraction, Audio FX processing, local listening analytics, and a full-screen `#000000` OLED Ambient & Car Mode without root access or a mandatory Google login.
 
----
----
+### Quick Facts
 
-# 📑 TECHNICAL DOCUMENTATION & ARCHITECTURAL BREAKDOWN
-
-## 🔬 Core Mechanics & Low-Level Bypasses
-
-### 1. Android Lifecycle & View Suppression
-*   **Chromium View Visibility Override (`KeepAliveWebView`)**: Standard Android WebViews automatically halt JavaScript execution, timers, and WebAudio pipelines when the view tree loses visibility or the display turns off. YTMusic 2.0 implements a specialized `KeepAliveWebView` that overrides `onWindowVisibilityChanged(visibility: Int)`. It permanently dispatches `View.VISIBLE` down to Chromium's internal compositor, ensuring media decoders and DOM timers remain active in all states.
-*   **Decoupled Activity Lifecycle**: The host Activity deliberately omits standard `webView.onPause()` and `webView.pauseTimers()` invocations during `onPause()` and `onStop()`. This decouples the browser runtime from the UI window lifecycle, preventing Android from freezing audio playback when navigating away from the app.
-*   **Process Immunity via Foreground Service (`MusicBackgroundService`)**: Android's *Low Memory Killer* (LMK) routinely terminates cached background processes. YTMusic 2.0 anchors audio playback to an active `Foreground Service` holding an interactive notification, raising the application's process priority to `FOREGROUND_SERVICE`. An ongoing `PARTIAL_WAKE_LOCK` keeps the CPU running while the device enters deep sleep.
-*   **Battery Optimization & Anti-Doze Safeguards**: To counter aggressive OEM background killing policies (such as Transsion HiOS, Xiaomi HyperOS, and Samsung OneUI), the app integrates `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS` to request exemption from system Doze mode. The playback service specifies `android:stopWithTask="false"` to prevent accidental termination when swiping away the app from the Recent Apps list.
-
-### 2. Network Interception Engine & Anti-Flicker Framework
-*   **Zero-Flicker Network API Sanitization**: Rather than waiting for ad elements to load and deleting them from the DOM (which causes visible layout shifts and audio stutters), the `WebViewClient` intercepts network requests targeting `/youtubei/v1/player`. The response payload is sanitized on-the-fly, stripping `adPlacements` and `playerAds` structures before the player receives them. The YouTube player engine therefore treats the incoming media stream as inherently ad-free.
-*   **Microtask Observation & Fast-Forward Fallback**: For edge-case interstitial ads, a zero-delay `MutationObserver` monitors `.ad-showing` class mutations. When an ad element appears, playback is instantly muted and fast-forwarded to its end duration (`video.currentTime = video.duration`) within a single `requestAnimationFrame` microtask, immediately triggering the native `skip-button` click.
-*   **Active Visibility Verification for Interruption Dialogs**: Polymer Web Components leave closed confirmation dialogs in the DOM tree marked with `display: none;` or `aria-hidden="true"`. YTMusic 2.0 checks strict element visibility predicates (`offsetParent`, bounding geometry, and Polymer's internal `opened` state) before interacting with `<ytmusic-you-there-renderer>` prompts, preventing infinite confirmation click loops.
+| Specification | Detail |
+| :--- | :--- |
+| Current Release | `v1.3.0` (`versionCode 6`) |
+| Supported Platforms | Android 7.0+ (`minSdk 24`, `targetSdk 34`, `compileSdk 36`) and Android TV |
+| Supported ABIs | `armeabi-v7a`, `arm64-v8a`, `x86`, `x86_64` |
+| Root or Google Account | Not required (Google sign-in is optional for personal playlists) |
+| Offline Media Engine | On-device `yt-dlp` and `FFmpeg` extraction to local MP3, `.lrc`, and cover art |
+| Storage Directories | `Download/YTMusic2/Downloads/`, `Download/YTMusic2/Lyrics/`, `Download/YTMusic2/Covers/` |
+| Telemetry & Privacy | Listening stats, ad savings, and lyrics caches remain 100% local on device |
+| License | GNU General Public License v3.0 (`GPL-3.0-only`) |
 
 ---
 
-## 🏗 Project Architecture & Separation of Concerns (SoC)
+## Key Features
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <h3>Background Playback &amp; Ad Skipping</h3>
+      <p>Keeps WebView audio running with the screen locked via <code>PARTIAL_WAKE_LOCK</code>, strips ad payloads from <code>/youtubei/v1/player</code> responses, locks streams to 144p in Audio-Only mode, offers 4 audio bitrate tiers, and injects a Previous button into the mobile web mini player.</p>
+    </td>
+    <td width="50%" valign="top">
+      <h3>Synced Karaoke Lyrics</h3>
+      <p>Displays time-synced <code>.lrc</code> lyrics anchored to live online or offline playback progress with tap-to-seek, auto-scroll pause on manual scrolling, inline search, and lookup across LRCLIB, NetEase, KuGou, and Lyrics.ovh.</p>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <h3>Offline MP3 &amp; Built-in Player</h3>
+      <p>Queues sequential background downloads that extract MP3 audio alongside companion <code>.lrc</code> and cover files. The local player supports scrubbing seek bars, shuffle, repeat modes (<code>Off</code>, <code>All</code>, <code>One</code>), and single or batch delete.</p>
+    </td>
+    <td width="50%" valign="top">
+      <h3>Audio FX Studio</h3>
+      <p>Applies real-time DSP to both Chromium WebAudio and offline <code>MediaPlayer</code> streams using a 5-band Equalizer (<code>60 Hz</code> to <code>14 kHz</code>), Bass Boost, Volume Normalizer, and speed/pitch sliders with Nightcore (<code>1.12x</code>) and Slowed (<code>0.85x</code>) presets.</p>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <h3>Local Wrapped &amp; Smart Auto-Download</h3>
+      <p>Tracks play counts, listening hours, Top 5 songs and artists (7-day and all-time windows), and YTM Shield ad savings in local JSON storage. Smart Auto-Download triggers on the fourth play in <code>Suggest</code>, <code>Automatic</code>, or <code>Off</code> mode.</p>
+    </td>
+    <td width="50%" valign="top">
+      <h3>OLED Ambient &amp; Car Mode</h3>
+      <p>Renders an in-window <code>#000000</code> AMOLED overlay with spinning vinyl artwork, real-time clock, active lyric spotlight, 45-second 9-point burn-in pixel shift, motion pause controls, landscape two-column layout, and oversized Car Mode buttons.</p>
+    </td>
+  </tr>
+</table>
+
+### Detail Summary by Capability
+
+- **Audio quality tiers**: Choose between `Auto` (Adaptive), `Low` (`48-96 kbps`), `Normal` (`128-192 kbps`), and `High` (`160-320 kbps`) for both streaming and MP3 downloads.
+- **Equalizer and pitch presets**: Select `Flat`, `Bass Boost`, `Vocal`, `Rock`, `Pop`, or `Custom` across `60 Hz`, `230 Hz`, `910 Hz`, `3.6 kHz`, and `14 kHz` bands, or switch playback character with `Normal (1.0x)`, `Nightcore (1.12x)`, and `Slowed / Chill (0.85x)`.
+- **Android TV, car, and headset controls**: Hardware media buttons (`MediaSessionCompat` and `MainActivity.dispatchKeyEvent`), automatic pause when headphones disconnect (`ACTION_AUDIO_BECOMING_NOISY`), Sleep Timer presets with live countdown, and high-contrast D-Pad focus rings work out of the box.
+
+---
+
+## How Does YTMusic 2.0 Compare to Official YouTube Music?
+
+YTMusic 2.0 unlocks background playback, local MP3 downloading, synced `.lrc` lyrics, Audio FX presets, and an AMOLED Ambient & Car Mode on free accounts without modifying system partitions or requiring a subscription.
+
+| Capability | Official YouTube Music (Free) | Official YouTube Music (Premium) | YTMusic 2.0 (`v1.3.0`) |
+| :--- | :--- | :--- | :--- |
+| Screen-off background playback | No | Yes | Yes (Foreground service + WakeLock) |
+| Ad-free streaming | No | Yes | Yes (`fetch` sanitization + observer skip) |
+| Audio quality selection | Limited | High bitrate unlocked | 4 tiers (`Auto`, `48-96`, `128-192`, `160-320 kbps`) |
+| Audio-Only data saver | Partial | Partial | Yes (144p video lock + YTM Shield stats) |
+| Synced karaoke lyrics (`.lrc`) | Static only | Timed catalog | Yes (Tap-to-seek + 4 providers + local `.lrc`) |
+| Offline MP3 downloads | No | Encrypted app cache | Yes (Portable MP3 + cover + `.lrc` files) |
+| Local file player & manager | No | In-app cache only | Yes (Seek bar, shuffle, repeat, batch delete) |
+| Equalizer, Bass Boost & Nightcore | No | No | Yes (5-band EQ, Normalizer, `1.12x` / `0.85x`) |
+| Listening stats & auto-download | No | Yearly cloud recap | Yes (Local Music Wrapped + 4th-play download) |
+| OLED Ambient & Car Mode | No | No | Yes (`#000000` AMOLED + 45s burn-in shift) |
+| Android TV D-Pad & media keys | Limited | Yes | Yes (`MediaSessionCompat` + focus navigation) |
+| Google account required | For playlists | Yes | Optional |
+| Pricing and license | Ad-supported | Monthly subscription | Free, `GPL-3.0-only` |
+
+---
+
+## How to Install YTMusic 2.0 on Android
+
+1. Open the [GitHub Releases](https://github.com/bagas39/ytmusic2.0/releases) page on your Android phone, tablet, or Android TV.
+2. Download `app-release.apk` (or `app-debug.apk`) from the latest release assets.
+3. Tap the downloaded APK and grant **Install Unknown Apps** permission to your browser or file manager if requested.
+4. Launch YTMusic 2.0, start any track or sign in optionally, and grant notification or storage permissions when saving songs offline.
+
+> [!TIP]
+> On OEM skins with aggressive background killers (such as Xiaomi HyperOS, Samsung OneUI, or Transsion HiOS), accept the optional battery optimization exemption prompt inside Settings so foreground playback remains stable overnight.
+
+---
+
+## Architecture and How It Works
+
+YTMusic 2.0 routes WebView, native offline playback, extraction tools, lyrics resolution, DSP audio effects, and local stats through `AppCoordinator` while keeping UI views decoupled via Compose state and lambda callbacks.
+
+```mermaid
+flowchart LR
+    Main["MainActivity & MusicBackgroundService"] --> Coord["AppCoordinator"]
+    Web["YtmWebManager & KeepAliveWebView"] --> Coord
+    Opt["StreamMediaOptimizer & AdSkipObserver"] --> Coord
+    Off["OfflinePlayerManager"] --> Coord
+    Dl["SongDownloader (yt-dlp & FFmpeg)"] --> Coord
+    Lyr["LyricsRepository & LrcParser"] --> Coord
+    Fx["AudioFxManager"] --> Coord
+    Stat["ListeningStatsManager & Store"] --> Coord
+    Coord --> UI["PlayerViewController (Dock, Sheets, OledAmbientModeOverlay)"]
+```
+
+### Core Engineering Mechanisms
+
+1. **Visibility suppression and foreground anchoring**: `KeepAliveWebView` overrides `onWindowVisibilityChanged` and reports `View.VISIBLE` to Chromium even while locked. `MainActivity` omits `webView.onPause()` and `webView.pauseTimers()` during background transitions, while `MusicBackgroundService` holds a foreground media notification and `PARTIAL_WAKE_LOCK` with `stopWithTask="false"`.
+2. **ES5 payload sanitization and offline isolation**: `YtmWebManager` wraps `window.fetch` in ES5-compatible `Promise` chains for Android 7.0 stock WebView compatibility, removing `adPlacements`, `playerAds`, and `adSlots` from `/youtubei/v1/player` responses. Main-frame network errors (`ERROR_HOST_LOOKUP`, `ERROR_CONNECT`, `ERROR_TIMEOUT`, `ERROR_IO`) load an isolated local error card (`baseUrl = null`) offering retry and instant offline playback.
+3. **Host-window AMOLED overlay**: Selecting **Ambient & Car Mode** renders `OledAmbientModeOverlay` in an edge-to-edge `ComposeView` layer directly inside `MainActivity` rather than a floating dialog, trapping D-Pad focus cleanly while keeping `KeepAliveWebView` audio uninterrupted across portrait and landscape rotations.
+
+<details>
+<summary>Browse full Kotlin source tree (38 files)</summary>
 
 ```text
 app/src/main/java/com/bagas39/ytmusic2/
-├── MainActivity.kt                      # Minimal Host Container (Delegates lifecycle to coordinator)
-├── KeepAliveWebView.kt                  # Anti-visibility suppression & Transsion selection fix
-├── MusicBackgroundService.kt            # Foreground Service, CPU WakeLock, MediaStyle Notification, Audio Becoming Noisy
+├── MainActivity.kt                      # Host activity, window theme, predictive back, and media/TV key dispatch
+├── KeepAliveWebView.kt                  # Chromium visibility override and text-selection safeguard
+├── MusicBackgroundService.kt            # Foreground service, CPU wake lock, MediaSessionCompat, noisy-audio pause
 │
 ├── coordinator/
-│   └── AppCoordinator.kt                # Central orchestrator connecting UI, Web, Player, and Services
+│   └── AppCoordinator.kt                # Orchestrator wiring WebView, OfflinePlayer, Downloader, Lyrics, FX, Stats, Ambient
 │
-├── ui/
-│   ├── view/
-│   │   └── PlayerViewController.kt      # Hybrid Jetpack Compose Material 3 dock, seekbar, and stats dialog
-│   └── dialog/
-│       └── AppDialogManager.kt          # Dialog manager (Sleep timer, duplicate prompts, offline tracks)
+├── ambient/
+│   ├── AmbientModeModels.kt             # Burn-in 45s 9-point pixel shift calculator and ambient lyric resolver
+│   └── AmbientArtworkLoader.kt          # Async cover image loader (HTTPS + local Covers/ID3) with LruCache
 │
-├── webview/
-│   ├── YtmWebManager.kt                 # Chromium configuration, ad sanitizer, data saver 144p, JS bridge
-│   ├── AdSkipObserver.kt                # Deep payload inspector (1 vs 2 stacked ads, true duration)
-│   └── SongMetadata.kt                  # Data model for active playback track metadata
-│
-├── player/
-│   ├── OfflinePlayerManager.kt          # Native MediaPlayer controller with SeekBar timer synchronization
-│   └── RepeatMode.kt                    # Enum for repeat states (OFF, ALL, ONE)
+├── audiofx/
+│   ├── AudioFxManager.kt                # Equalizer, BassBoost, Normalizer, Nightcore/Slowed controller
+│   └── AudioFxModels.kt                 # EQ bands, speed/pitch bounds, and preset models
 │
 ├── downloader/
-│   ├── SongDownloader.kt                # yt-dlp & FFmpeg extraction pipeline with ETA notifications
-│   └── DownloadTask.kt                  # FIFO queue task model
+│   ├── DownloadTask.kt                  # FIFO download queue item model
+│   └── SongDownloader.kt                # yt-dlp and FFmpeg MP3/cover/.lrc extraction pipeline
 │
-└── util/
-    ├── FileUtils.kt                     # Storage abstraction, intent openers, and folder fallbacks
-    ├── FormatUtils.kt                   # Time duration formatting (mm:ss) and byte conversions
-    └── PermissionHelper.kt              # Runtime permissions (Storage, Notifications, Battery Whitelist)
+├── lyrics/
+│   ├── LrcParser.kt                     # Synchronized [mm:ss.xx] parser and active line index finder
+│   ├── LyricLine.kt                     # Lyric line and query result data classes
+│   ├── LyricsMatcher.kt                 # Duration-aware track title and artist similarity matcher
+│   └── LyricsRepository.kt              # Multi-provider lyrics client (LRCLIB, NetEase, KuGou, Lyrics.ovh) + .lrc cache
+│
+├── player/
+│   ├── AudioQuality.kt                  # Quality tiers (Auto, Low 48-96, Normal 128-192, High 160-320 kbps)
+│   ├── OfflinePlayerManager.kt          # Local MediaPlayer engine with shuffle, repeat, and progress ticks
+│   └── RepeatMode.kt                    # Repeat state enum (OFF, ALL, ONE)
+│
+├── stats/
+│   ├── ListeningStatsManager.kt         # Playback tracking, ad savings stats, and 4th-play auto-download trigger
+│   ├── ListeningStatsModels.kt          # Stats summary, Top 5 rankings, and formatting helpers
+│   └── ListeningStatsStore.kt           # Thread-safe local JSON persistence for listening records
+│
+├── ui/
+│   ├── dialog/
+│   │   └── AppDialogManager.kt          # Native dark dialogs (sleep timer, offline list, batch delete, prompts)
+│   ├── theme/
+│   │   ├── Color.kt                     # Obsidian Crimson WCAG AA palette tokens
+│   │   ├── Theme.kt                     # Material 3 dark theme wrapper
+│   │   └── Type.kt                      # Typography tokens
+│   └── view/
+│       ├── PlayerViewController.kt      # Compose dock controller and in-Activity ambient overlay host
+│       ├── ControlMenuSheet.kt          # Unified control sheet (Ambient, Audio FX, Wrapped, Sleep Timer, Quality)
+│       ├── LyricsBottomSheet.kt         # Synced karaoke lyrics sheet with tap-to-seek and manual search
+│       ├── AudioFxStudioSheet.kt        # Audio FX Studio controls for EQ, Bass Boost, Normalizer, Speed/Pitch
+│       ├── PersonalMusicWrappedSheet.kt # Local Wrapped dashboard and Smart Auto-Download mode toggles
+│       ├── YtmShieldStatsSheet.kt       # YTM Shield telemetry and Audio-Only 144p toggle sheet
+│       └── OledAmbientModeScreen.kt     # Full-screen #000000 Ambient and Car Mode composable overlay
+│
+├── util/
+│   ├── FileUtils.kt                     # Public storage folders (Downloads, Lyrics, Covers) and companion cleanup
+│   ├── FormatUtils.kt                   # Duration and byte size formatting utilities
+│   └── PermissionHelper.kt              # Runtime notifications, storage, and battery exemption helpers
+│
+└── webview/
+    ├── AdSkipObserver.kt                # Ad placement auditor and time/count savings telemetry
+    ├── SongMetadata.kt                  # Active track metadata model
+    ├── StreamMediaOptimizer.kt          # 144p audio-only mode, visual bars, ES5 quality interceptor
+    └── YtmWebManager.kt                 # WebSettings, ES5 fetch/observer hooks, offline fallback, JS bridge
 ```
 
-The codebase strictly adheres to **Separation of Concerns (SoC)** and **State & Event Hoisting**:
-* **`MainActivity`** serves exclusively as a clean hosting window, delegating application behavior to `AppCoordinator`.
-* **`PlayerViewController`** manages UI rendering and emits high-level user actions through clean lambda callbacks (`onPlayPauseClicked`, `onSeekTo`), keeping UI logic decoupled from media controllers.
-* **`YtmWebManager`**, **`OfflinePlayerManager`**, and **`SongDownloader`** encapsulate their respective domains independently, ensuring the codebase remains modular, readable, and maintainable.
+</details>
 
 ---
 
-## 📜 Third-Party Open Source Notices & Copyleft Compliance
+## Building from Source
 
-This project incorporates open-source components. In accordance with their licensing agreements, the following copyright attributions and compliance statements are provided:
+Requirements:
+- JDK 17, 21, or 22 configured in `JAVA_HOME`
+- Android SDK with `compileSdk = 36`, `targetSdk = 34`, `minSdk = 24`
 
-### 1. `youtubedl-android`
-*   **Repository**: [junkfood02/youtubedl-android](https://github.com/junkfood02/youtubedl-android) (forked from [yausername/youtubedl-android](https://github.com/yausername/youtubedl-android))
-*   **License**: [GNU General Public License v3.0 (GPL-3.0)](https://www.gnu.org/licenses/gpl-3.0.html)
-*   **Compliance Statement**: This project uses the embedded Python runtime wrapper from `youtubedl-android` to execute extraction tools locally. In compliance with GPL-3.0 copyleft requirements, all downstream source code for this project is open-source and licensed under GPL-3.0.
+Windows PowerShell commands:
 
-### 2. `yt-dlp`
-*   **Repository**: [yt-dlp/yt-dlp](https://github.com/yt-dlp/yt-dlp)
-*   **License**: [The Unlicense (Public Domain)](https://unlicense.org)
-*   **Notice**: Packaged within the local Python environment for media stream extraction.
-
-### 3. `FFmpeg`
-*   **Repository**: [FFmpeg](https://ffmpeg.org)
-*   **License**: [GNU Lesser General Public License v2.1+ (LGPL-2.1+)](https://www.gnu.org/licenses/lgpl-2.1.html) / [GPL-3.0](https://www.gnu.org/licenses/gpl-3.0.html)
-*   **Notice**: Compiled as a native shared library for audio stream conversion, container muxing, and thumbnail embedding.
-
----
-
-## ⚠ Legal Disclaimer & Fair Use Notice
-
-This project is developed solely for **educational, academic research, and personal architectural demonstration purposes**. It is not affiliated with, endorsed by, or associated with YouTube, Google LLC, or any of their parent companies or subsidiaries. All trademarks, service marks, and company names are the property of their respective owners. Any reference to third-party services is made strictly under Nominative Fair Use principles for descriptive and comparative purposes.
-
----
-
-## 🛠 Compilation & Development Setup
-
-1. **Java Development Kit (JDK)**: JDK 17, 21, or 22 configured in `$JAVA_HOME`.
-2. **Android SDK**: Compile SDK `36`, Target SDK `34`, Min SDK `24` (Android 7.0+).
-3. **Build Commands**:
 ```powershell
-# Set Java environment (e.g., on Windows PowerShell)
+# Set Java runtime path
 $env:JAVA_HOME = "C:\Program Files\Java\jdk-22"
+
+# Run JVM unit tests
+.\gradlew.bat testDebugUnitTest
 
 # Build debug APK
 .\gradlew.bat assembleDebug
@@ -151,6 +242,67 @@ $env:JAVA_HOME = "C:\Program Files\Java\jdk-22"
 # Build release APK
 .\gradlew.bat assembleRelease
 ```
-Compiled APK binaries will be generated at:
-* Debug APK: `app/build/outputs/apk/debug/app-debug.apk`
-* Release APK: `app/build/outputs/apk/release/app-release-unsigned.apk` (or signed release via Android Studio).
+
+APK outputs:
+- Debug: `app/build/outputs/apk/debug/app-debug.apk`
+- Release: `app/build/outputs/apk/release/app-release-unsigned.apk` (or signed via your keystore configuration)
+
+---
+
+## Frequently Asked Questions
+
+### Does YTMusic 2.0 require root access or a Google account?
+
+No. Background playback, ad skipping, synced `.lrc` lyrics, Audio FX presets, local Music Wrapped stats, OLED Ambient & Car Mode, and MP3 downloading all work without root permissions or signing in. Google account sign-in is optional if you want to load your personal playlists.
+
+### How does YTMusic 2.0 keep playing YouTube Music with the screen off?
+
+`KeepAliveWebView` overrides `onWindowVisibilityChanged` so Chromium keeps decoding audio when the display turns off, while `MusicBackgroundService` anchors the process with a foreground media notification and a partial CPU wake lock (`PARTIAL_WAKE_LOCK`).
+
+### Where are downloaded MP3 files, synced lyrics, and cover art stored?
+
+Downloaded audio files are written to `Download/YTMusic2/Downloads/`, synced `.lrc` lyrics to `Download/YTMusic2/Lyrics/`, and companion album covers to `Download/YTMusic2/Covers/`. Deleting a track inside the app deletes its companion lyric and cover files together.
+
+### Does YTMusic 2.0 work on Android TV and in a car?
+
+Yes. All Compose sheets and docks include D-Pad and keyboard focus rings (`MainActivity.dispatchKeyEvent`), hardware media keys map through `MediaSessionCompat`, and Ambient & Car Mode provides an enlarged high-contrast layout with automatic landscape two-column reflow.
+
+### Does YTMusic 2.0 collect or upload my listening history?
+
+No. Play counts, Top 5 tracks, artists, and YTM Shield ad-skip counters are stored locally on your device in JSON format and can be wiped anytime from the Music Wrapped sheet.
+
+### How does Smart Auto-Download decide when to save a song offline?
+
+Smart Auto-Download counts repeated listens of online tracks and activates on the fourth play (after more than three listens). Depending on your selection in Music Wrapped (`Suggest`, `Automatic`, or `Off`), it either prompts you to download or queues the MP3 and `.lrc` extraction automatically.
+
+### Which audio quality tiers and Audio FX controls are included?
+
+YTMusic 2.0 supports `Auto` (Adaptive), `Low` (`48-96 kbps`), `Normal` (`128-192 kbps`), and `High` (`160-320 kbps`) bitrate modes alongside a 5-band Equalizer (`60 Hz` to `14 kHz`), Bass Boost, Volume Normalizer, and speed/pitch presets (`Normal 1.0x`, `Nightcore 1.12x`, and `Slowed / Chill 0.85x`).
+
+---
+
+## License
+
+YTMusic 2.0 is free software licensed under the **GNU General Public License v3.0** (`GPL-3.0-only`). Read the complete legal text in [LICENSE](LICENSE).
+
+| Category | Terms under GNU GPL v3.0 |
+| :--- | :--- |
+| Permissions | Commercial use, private use, source modification, distribution, and patent grant from contributors |
+| Conditions | Must release modified source code and derivatives under `GPL-3.0`, preserve copyright/license notices, and state changes |
+| Limitations | Distributed without any warranty (`AS IS`) and without contributor liability for damages |
+
+### Third-Party Components
+
+Because YTMusic 2.0 embeds GPL-3.0 copyleft libraries (`youtubedl-android` and GPL-enabled `FFmpeg` builds), the entire application source repository is distributed under `GPL-3.0-only` in compliance with those terms.
+
+| Component | Source | License | Role in YTMusic 2.0 |
+| :--- | :--- | :--- | :--- |
+| `youtubedl-android` | [junkfood02/youtubedl-android](https://github.com/junkfood02/youtubedl-android) | GPL-3.0 | Embedded Android Python runtime and wrapper for media extraction |
+| `yt-dlp` | [yt-dlp/yt-dlp](https://github.com/yt-dlp/yt-dlp) | The Unlicense (Public Domain) | Stream URL and metadata extractor invoked on device |
+| `FFmpeg` | [ffmpeg.org](https://ffmpeg.org) | LGPL-2.1+ / GPL-3.0 | Shared native binaries for MP3 conversion, muxing, and artwork embedding |
+
+---
+
+## Disclaimer
+
+YTMusic 2.0 is an independent open-source project built for personal listening and technical study. It is not affiliated with, endorsed by, or sponsored by YouTube or Google LLC. All product names and trademarks belong to their respective owners.
