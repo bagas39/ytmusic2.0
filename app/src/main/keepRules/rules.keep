@@ -1,12 +1,27 @@
-# Add project specific R8 rules here.
-# AGP will combine all keep rule files in src/main/keepRules to pass to R8
-#
-# For more details, see
-#   https://d.android.com/r/tools/r8/keep-rules
+# Keep rules merged automatically by Android Gradle Plugin 9+.
 
-# If your project uses WebView with JS, uncomment the following
-# and specify the fully qualified class name to the JavaScript interface
-# class:
-#-keepclassmembers class fqcn.of.javascript.interface.for.webview {
-#   public *;
-#}
+# Preserve @JavascriptInterface methods invoked dynamically from Chromium WebView scripts.
+-keepattributes JavascriptInterface
+-keepclassmembers class * {
+    @android.webkit.JavascriptInterface <methods>;
+}
+
+# Preserve XML inflation constructors for custom views.
+-keep class com.bagas39.ytmusic2.KeepAliveWebView {
+    public <init>(android.content.Context);
+    public <init>(android.content.Context, android.util.AttributeSet);
+    public <init>(android.content.Context, android.util.AttributeSet, int);
+}
+
+# Preserve enum constant names persisted in SharedPreferences and local JSON stats.
+-keep enum com.bagas39.ytmusic2.** { *; }
+
+# Preserve youtubedl-android and FFmpeg runtime wrappers and reflection models.
+-keep class com.yausername.youtubedl_android.** { *; }
+-keep class com.yausername.ffmpeg.** { *; }
+-dontwarn com.yausername.youtubedl_android.**
+-dontwarn com.yausername.ffmpeg.**
+
+# Keep source line metadata for release stack trace mapping.
+-keepattributes SourceFile,LineNumberTable
+-renamesourcefileattribute SourceFile
