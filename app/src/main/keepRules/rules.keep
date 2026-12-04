@@ -16,11 +16,16 @@
 # Preserve enum constant names persisted in SharedPreferences and local JSON stats.
 -keep enum com.bagas39.ytmusic2.** { *; }
 
-# Preserve youtubedl-android and FFmpeg runtime wrappers and reflection models.
+# Preserve youtubedl-android, FFmpeg, Jackson mappers, and Apache Commons Compress reflection classes.
 -keep class com.yausername.youtubedl_android.** { *; }
 -keep class com.yausername.ffmpeg.** { *; }
+-keep class org.apache.commons.compress.** { *; }
+-keep class org.apache.commons.io.** { *; }
+-keep class com.fasterxml.jackson.** { *; }
 -dontwarn com.yausername.youtubedl_android.**
 -dontwarn com.yausername.ffmpeg.**
+-dontwarn org.apache.commons.compress.**
+-dontwarn com.fasterxml.jackson.**
 
 # Keep source line metadata for release stack trace mapping.
 -keepattributes SourceFile,LineNumberTable
