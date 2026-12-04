@@ -1,9 +1,17 @@
+import java.io.File
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
 }
 
 val youtubedlVersion = "0.18.1"
+val ffmpegAudioBundleUrl =
+    "https://github.com/bagas39/ffmpeg-android-audio/releases/download/v7.1.1-audio-1/ffmpeg-audio-android-v7.1.1-audio-1.zip"
+val ffmpegAudioBundleSha256 =
+    "c1df022a0a3ec4a36cf06bd4a33fd10c92ce5e6418db87d9505a7da237395f03"
+val localFfmpegBundlePath = providers.gradleProperty("ffmpegAudioBundlePath")
+val ffmpegCacheDir = File(gradle.gradleUserHomeDir, "caches/ytmusic2-ffmpeg")
 
 val ytdlpLibraryAar by configurations.creating {
     isCanBeConsumed = false
@@ -61,9 +69,19 @@ androidComponents.onVariants { variant ->
     val slimTask = tasks.register<SlimYtdlpRuntimeTask>("slim${capName}YtdlpRuntime") {
         libraryAar.from(ytdlpLibraryAar)
     }
+    val fetchFfmpegTask = tasks.register<FetchFfmpegAudioTask>("fetch${capName}FfmpegAudio") {
+        bundleUrl.set(ffmpegAudioBundleUrl)
+        expectedSha256.set(ffmpegAudioBundleSha256)
+        localBundlePath.set(localFfmpegBundlePath)
+        cacheDir.set(ffmpegCacheDir)
+    }
     variant.sources.jniLibs?.addGeneratedSourceDirectory(
         slimTask,
         SlimYtdlpRuntimeTask::outputJniDir
+    )
+    variant.sources.jniLibs?.addGeneratedSourceDirectory(
+        fetchFfmpegTask,
+        FetchFfmpegAudioTask::outputJniDir
     )
     variant.sources.res?.addGeneratedSourceDirectory(
         slimTask,
@@ -84,9 +102,8 @@ dependencies {
     implementation(libs.androidx.compose.ui.graphics)
     implementation(libs.androidx.compose.material3)
     implementation("androidx.activity:activity-compose:1.9.3")
-    // yt-dlp native untuk Android (engine yang dipakai Seal)
+    // yt-dlp native untuk Android (engine yang dipakai Seal) + prebuilt FFmpeg audio-only
     implementation("io.github.junkfood02.youtubedl-android:library:$youtubedlVersion")
-    implementation("io.github.junkfood02.youtubedl-android:ffmpeg:$youtubedlVersion")
     ytdlpLibraryAar("io.github.junkfood02.youtubedl-android:library:$youtubedlVersion@aar")
 
     testImplementation(libs.junit)

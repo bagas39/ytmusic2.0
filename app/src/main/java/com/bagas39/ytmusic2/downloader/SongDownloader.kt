@@ -14,7 +14,6 @@ import com.bagas39.ytmusic2.MainActivity
 import com.bagas39.ytmusic2.lyrics.LyricsRepository
 import com.bagas39.ytmusic2.player.AudioQuality
 import com.bagas39.ytmusic2.util.FileUtils
-import com.yausername.ffmpeg.FFmpeg
 import com.yausername.youtubedl_android.YoutubeDL
 import com.yausername.youtubedl_android.YoutubeDLRequest
 import java.io.File
@@ -51,9 +50,14 @@ class SongDownloader(private val context: Context) {
     fun init(onInitFailed: ((String) -> Unit)? = null) {
         try {
             YoutubeDL.getInstance().init(context)
-            FFmpeg.getInstance().init(context)
-            // Update yt-dlp binary di thread terpisah (binary bundle lama >60 hari sering ditolak YouTube)
+            // Update yt-dlp binary dan bersihkan cache FFmpeg penuh peninggalan versi lama
             thread {
+                try {
+                    val legacyFfmpegDir = File(context.noBackupFilesDir, "youtubedl-android/packages/ffmpeg")
+                    if (legacyFfmpegDir.exists()) {
+                        legacyFfmpegDir.deleteRecursively()
+                    }
+                } catch (_: Exception) {}
                 try {
                     YoutubeDL.getInstance().updateYoutubeDL(context, YoutubeDL.UpdateChannel.STABLE)
                 } catch (_: Exception) {}

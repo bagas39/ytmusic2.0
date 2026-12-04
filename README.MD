@@ -293,13 +293,13 @@ YTMusic 2.0 is free software licensed under the **GNU General Public License v3.
 
 ### Third-Party Components
 
-Because YTMusic 2.0 embeds GPL-3.0 copyleft libraries (`youtubedl-android` and GPL-enabled `FFmpeg` builds), the entire application source repository is distributed under `GPL-3.0-only` in compliance with those terms.
+Because YTMusic 2.0 embeds GPL-3.0 copyleft libraries (`youtubedl-android` and GPL-3.0 builds of `FFmpeg`), the entire application source repository is distributed under `GPL-3.0-only` in compliance with those terms.
 
 | Component | Source | License | Role in YTMusic 2.0 |
 | :--- | :--- | :--- | :--- |
 | `youtubedl-android` | [junkfood02/youtubedl-android](https://github.com/junkfood02/youtubedl-android) | GPL-3.0 | Embedded Android Python runtime and wrapper for media extraction |
 | `yt-dlp` | [yt-dlp/yt-dlp](https://github.com/yt-dlp/yt-dlp) | The Unlicense (Public Domain) | Stream URL and metadata extractor invoked on device |
-| `FFmpeg` | [ffmpeg.org](https://ffmpeg.org) | LGPL-2.1+ / GPL-3.0 | Shared native binaries for MP3 conversion, muxing, and artwork embedding |
+| `ffmpeg-android-audio` | [bagas39/ffmpeg-android-audio](https://github.com/bagas39/ffmpeg-android-audio) | GPL-3.0-only | Audio-only FFmpeg 7.1.1 and LAME 3.100 16 KB aligned native binaries for MP3 conversion and artwork embedding |
 
 ---
 
