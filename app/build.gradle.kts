@@ -40,7 +40,7 @@ android {
         compose = true
     }
 
-    packagingOptions {
+    packaging {
         jniLibs {
             useLegacyPackaging = true
         }
