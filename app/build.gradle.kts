@@ -3,6 +3,14 @@ plugins {
     alias(libs.plugins.kotlin.compose)
 }
 
+val youtubedlVersion = "0.18.1"
+
+val ytdlpLibraryAar by configurations.creating {
+    isCanBeConsumed = false
+    isCanBeResolved = true
+    isTransitive = false
+}
+
 android {
     namespace = "com.bagas39.ytmusic2"
     compileSdk = 36
@@ -43,8 +51,24 @@ android {
     packaging {
         jniLibs {
             useLegacyPackaging = true
+            pickFirsts += "**/libpython.zip.so"
         }
     }
+}
+
+androidComponents.onVariants { variant ->
+    val capName = variant.name.replaceFirstChar { it.uppercase() }
+    val slimTask = tasks.register<SlimYtdlpRuntimeTask>("slim${capName}YtdlpRuntime") {
+        libraryAar.from(ytdlpLibraryAar)
+    }
+    variant.sources.jniLibs?.addGeneratedSourceDirectory(
+        slimTask,
+        SlimYtdlpRuntimeTask::outputJniDir
+    )
+    variant.sources.res?.addGeneratedSourceDirectory(
+        slimTask,
+        SlimYtdlpRuntimeTask::outputResDir
+    )
 }
 
 dependencies {
@@ -61,8 +85,9 @@ dependencies {
     implementation(libs.androidx.compose.material3)
     implementation("androidx.activity:activity-compose:1.9.3")
     // yt-dlp native untuk Android (engine yang dipakai Seal)
-    implementation("io.github.junkfood02.youtubedl-android:library:0.18.1")
-    implementation("io.github.junkfood02.youtubedl-android:ffmpeg:0.18.1")
+    implementation("io.github.junkfood02.youtubedl-android:library:$youtubedlVersion")
+    implementation("io.github.junkfood02.youtubedl-android:ffmpeg:$youtubedlVersion")
+    ytdlpLibraryAar("io.github.junkfood02.youtubedl-android:library:$youtubedlVersion@aar")
 
     testImplementation(libs.junit)
     androidTestImplementation(libs.androidx.junit)
