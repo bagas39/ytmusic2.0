@@ -12,6 +12,17 @@ val ffmpegAudioBundleSha256 =
     "3a2cb208958697d8734bd2255a110ce04e3363d2382e6086312e90c94c079911"
 val localFfmpegBundlePath = providers.gradleProperty("ffmpegAudioBundlePath")
 val ffmpegCacheDir = File(gradle.gradleUserHomeDir, "caches/ytmusic2-ffmpeg")
+val enableAbiSplits =
+    providers.gradleProperty("enableAbiSplits").map(String::toBoolean).getOrElse(false)
+val releaseKeystorePath = providers.environmentVariable("KEYSTORE_PATH").orNull
+val releaseKeystorePassword = providers.environmentVariable("KEYSTORE_PASSWORD").orNull
+val releaseKeyAlias = providers.environmentVariable("KEY_ALIAS").orNull
+val releaseKeyPassword = providers.environmentVariable("KEY_PASSWORD").orNull
+val hasReleaseSigning =
+    !releaseKeystorePath.isNullOrBlank() &&
+        !releaseKeystorePassword.isNullOrBlank() &&
+        !releaseKeyAlias.isNullOrBlank() &&
+        !releaseKeyPassword.isNullOrBlank()
 
 val ytdlpLibraryAar by configurations.creating {
     isCanBeConsumed = false
@@ -30,8 +41,21 @@ android {
         versionCode = 6
         versionName = "1.3.0"
 
-        ndk {
-            abiFilters += listOf("x86", "x86_64", "armeabi-v7a", "arm64-v8a")
+        if (!enableAbiSplits) {
+            ndk {
+                abiFilters += listOf("x86", "x86_64", "armeabi-v7a", "arm64-v8a")
+            }
+        }
+    }
+
+    if (enableAbiSplits) {
+        splits {
+            abi {
+                isEnable = true
+                reset()
+                include("arm64-v8a", "armeabi-v7a", "x86_64", "x86")
+                isUniversalApk = true
+            }
         }
     }
 
@@ -39,8 +63,25 @@ android {
         localeFilters += listOf("en", "id", "in")
     }
 
+    if (hasReleaseSigning) {
+        signingConfigs {
+            create("release") {
+                storeFile = file(releaseKeystorePath!!)
+                storePassword = releaseKeystorePassword!!
+                keyAlias = releaseKeyAlias!!
+                keyPassword = releaseKeyPassword!!
+                enableV1Signing = false
+                enableV2Signing = true
+                enableV3Signing = true
+            }
+        }
+    }
+
     buildTypes {
         release {
+            if (hasReleaseSigning) {
+                signingConfig = signingConfigs.getByName("release")
+            }
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(

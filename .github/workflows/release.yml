@@ -1,0 +1,136 @@
+name: Release Split APKs
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Release tag name (e.g. v1.3.1)'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          java-version: '21'
+          distribution: 'temurin'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Make gradlew executable
+        run: chmod +x gradlew
+
+      - name: Resolve release tag
+        id: meta
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            TAG="${{ inputs.release_tag }}"
+          else
+            TAG="${GITHUB_REF_NAME}"
+          fi
+          if [ -z "$TAG" ]; then
+            echo "Release tag cannot be empty" >&2
+            exit 1
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
+      - name: Validate signing secrets and decode keystore
+        env:
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          RELEASE_KEYSTORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+        shell: bash
+        run: |
+          for var in RELEASE_KEYSTORE_BASE64 RELEASE_KEYSTORE_PASSWORD RELEASE_KEY_ALIAS RELEASE_KEY_PASSWORD; do
+            if [ -z "${!var:-}" ]; then
+              echo "Missing required secret: $var" >&2
+              exit 1
+            fi
+          done
+          printf '%s' "$RELEASE_KEYSTORE_BASE64" | tr -d '\r\n ' | base64 -d > "${{ runner.temp }}/release-key.p12"
+          if [ ! -s "${{ runner.temp }}/release-key.p12" ]; then
+            echo "Decoded keystore file is empty" >&2
+            exit 1
+          fi
+
+      - name: Run buildSrc tests
+        run: ./gradlew -p buildSrc test
+
+      - name: Run unit tests
+        run: ./gradlew testDebugUnitTest
+
+      - name: Build signed split release APKs
+        env:
+          KEYSTORE_PATH: ${{ runner.temp }}/release-key.p12
+          KEYSTORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+        run: ./gradlew assembleRelease -PenableAbiSplits=true
+
+      - name: Verify APK signatures and stage release assets
+        shell: bash
+        run: |
+          TAG="${{ steps.meta.outputs.tag }}"
+          SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          APKSIGNER="$(find "$SDK_ROOT/build-tools" -maxdepth 2 -name apksigner | sort -V | tail -n 1)"
+          if [ -z "$APKSIGNER" ] || [ ! -x "$APKSIGNER" ]; then
+            echo "apksigner not found under $SDK_ROOT/build-tools" >&2
+            exit 1
+          fi
+          ASSETS_DIR="${{ runner.temp }}/release-assets"
+          mkdir -p "$ASSETS_DIR"
+          for abi in arm64-v8a armeabi-v7a x86_64 x86 universal; do
+            APK="app/build/outputs/apk/release/app-${abi}-release.apk"
+            if [ ! -f "$APK" ]; then
+              echo "Missing expected APK: $APK" >&2
+              exit 1
+            fi
+            "$APKSIGNER" verify --verbose "$APK"
+            cp "$APK" "$ASSETS_DIR/YTMusic2.0-${TAG}-${abi}.apk"
+          done
+          (cd "$ASSETS_DIR" && sha256sum *.apk > SHA256SUMS.txt)
+
+      - name: Remove temporary keystore
+        if: always()
+        shell: bash
+        run: rm -f "${{ runner.temp }}/release-key.p12"
+
+      - name: Upload signed APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-apks-${{ steps.meta.outputs.tag }}
+          path: ${{ runner.temp }}/release-assets/*
+          if-no-files-found: error
+
+      - name: Create Draft GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: YTMusic2.0 ${{ steps.meta.outputs.tag }}
+          draft: true
+          files: ${{ runner.temp }}/release-assets/*
+          body: |
+            ## APK Download Guide
+
+            | File | Target Device |
+            | --- | --- |
+            | `YTMusic2.0-${{ steps.meta.outputs.tag }}-arm64-v8a.apk` | Modern 64-bit ARM Android phones and tablets (recommended for most devices) |
+            | `YTMusic2.0-${{ steps.meta.outputs.tag }}-armeabi-v7a.apk` | Older 32-bit ARM Android devices |
+            | `YTMusic2.0-${{ steps.meta.outputs.tag }}-x86_64.apk` | 64-bit x86 Android tablets, Chromebooks, and emulators |
+            | `YTMusic2.0-${{ steps.meta.outputs.tag }}-x86.apk` | 32-bit x86 Android devices and emulators |
+            | `YTMusic2.0-${{ steps.meta.outputs.tag }}-universal.apk` | Universal APK compatible with all ABIs if unsure which architecture to pick |
+            | `SHA256SUMS.txt` | SHA-256 checksums for all release APKs |
