@@ -13,7 +13,7 @@
 </p>
 
 <p>
-  <a href="https://github.com/bagas39/ytmusic2.0/releases/latest"><img src="https://img.shields.io/badge/Download%20Latest%20APK-v1.3.0-D4002A?labelColor=181818&style=for-the-badge&logo=android&logoColor=white" alt="Download Latest APK v1.3.0"></a>
+  <a href="https://github.com/bagas39/ytmusic2.0/releases/latest"><img src="https://img.shields.io/badge/Download%20Latest%20APK-v1.3.1-D4002A?labelColor=181818&style=for-the-badge&logo=android&logoColor=white" alt="Download Latest APK v1.3.1"></a>
 </p>
 
 <p>
@@ -32,13 +32,13 @@
 
 ## What is YTMusic 2.0?
 
-**YTMusic 2.0** (`v1.3.0`) is an open-source Android and Android TV YouTube Music player built for devices running Android 7.0 Nougat (API 24) through Android 17 (API 37). It combines a Chromium `KeepAliveWebView` runtime with a native Android foreground playback service and an embedded `yt-dlp` plus `FFmpeg` pipeline, allowing continuous screen-off listening, ad skipping, real-time synced `.lrc` karaoke lyrics, local MP3 extraction, Audio FX processing, local listening analytics, and a full-screen `#000000` OLED Ambient & Car Mode without root access or a mandatory Google login.
+**YTMusic 2.0** (`v1.3.1`) is an open-source Android and Android TV YouTube Music player built for devices running Android 7.0 Nougat (API 24) through Android 17 (API 37). It combines a Chromium `KeepAliveWebView` runtime with a native Android foreground playback service and an embedded `yt-dlp` plus `FFmpeg` pipeline, allowing continuous screen-off listening, ad skipping, real-time synced `.lrc` karaoke lyrics, local MP3 extraction, Audio FX processing, local listening analytics, and a full-screen `#000000` OLED Ambient & Car Mode without root access or a mandatory Google login.
 
 ### Quick Facts
 
 | Specification | Detail |
 | :--- | :--- |
-| Current Release | `v1.3.0` (`versionCode 6`) |
+| Current Release | `v1.3.1` (`versionCode 7`) |
 | Supported Platforms | Android 7.0+ (`minSdk 24`, `targetSdk 34`, `compileSdk 36`) and Android TV |
 | Supported ABIs | `armeabi-v7a`, `arm64-v8a`, `x86`, `x86_64` |
 | Root or Google Account | Not required (Google sign-in is optional for personal playlists) |
@@ -96,7 +96,7 @@
 
 YTMusic 2.0 unlocks background playback, local MP3 downloading, synced `.lrc` lyrics, Audio FX presets, and an AMOLED Ambient & Car Mode on free accounts without modifying system partitions or requiring a subscription.
 
-| Capability | Official YouTube Music (Free) | Official YouTube Music (Premium) | YTMusic 2.0 (`v1.3.0`) |
+| Capability | Official YouTube Music (Free) | Official YouTube Music (Premium) | YTMusic 2.0 (`v1.3.1`) |
 | :--- | :--- | :--- | :--- |
 | Screen-off background playback | No | Yes | Yes (Foreground service + WakeLock) |
 | Ad-free streaming | No | Yes | Yes (`fetch` sanitization + observer skip) |
