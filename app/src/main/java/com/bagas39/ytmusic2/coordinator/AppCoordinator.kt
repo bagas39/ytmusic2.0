@@ -32,17 +32,6 @@ import com.bagas39.ytmusic2.util.PermissionHelper
 import com.bagas39.ytmusic2.webview.YtmWebManager
 import java.io.File
 
-/**
- * AppCoordinator bertindak sebagai orchestrator utama aplikasi.
- * Menghubungkan dan mengoordinasikan interaksi antara:
- * - Activity (lifecycle, permission, thread handling)
- * - [PlayerViewController] (UI player & event listeners)
- * - [AppDialogManager] (Dialog konfirmasi & aksi file)
- * - [YtmWebManager] (Webview YouTube Music & ad-bypass)
- * - [OfflinePlayerManager] (Pemutaran audio lokal & seek tracking)
- * - [SongDownloader] (yt-dlp download pipeline)
- * - [MusicBackgroundService] (Foreground service & MediaStyle notification)
- */
 class AppCoordinator(private val activity: AppCompatActivity) {
 
     private lateinit var webManager: YtmWebManager
@@ -71,10 +60,6 @@ class AppCoordinator(private val activity: AppCompatActivity) {
     private var pendingSmartDownloadCandidate: AutoDownloadCandidate? = null
     private val inFlightSmartDownloadCheckKeys = mutableSetOf<String>()
 
-    /**
-     * Listener posisi detik lagu real-time untuk sinkronisasi lirik berjalan (karaoke mode)
-     * dan seek tracking terpadu baik saat Online (WebView) maupun Offline (MediaPlayer).
-     */
     var onPlaybackProgress: ((positionMs: Long, durationMs: Long) -> Unit)? = null
 
     val currentPositionMs: Long
@@ -126,7 +111,6 @@ class AppCoordinator(private val activity: AppCompatActivity) {
         initModules(savedDataSaver, savedQuality)
         webManager.setDataSaverEnabled(savedDataSaver)
 
-        // Rapikan file thumbnail lama dari Downloads/ ke Covers/ di background
         kotlin.concurrent.thread(name = "ytm-cover-cleanup") {
             try {
                 if (PermissionHelper.hasStoragePermission(activity)) {
@@ -143,7 +127,6 @@ class AppCoordinator(private val activity: AppCompatActivity) {
         val serviceIntent = Intent(activity, MusicBackgroundService::class.java)
         ContextCompat.startForegroundService(activity, serviceIntent)
 
-        // Hoisting kontrol dari MediaSession & status bar notifikasi
         MusicBackgroundService.controlCallback = { action ->
             activity.runOnUiThread {
                 when (action) {
@@ -163,7 +146,6 @@ class AppCoordinator(private val activity: AppCompatActivity) {
     }
 
     private fun initModules(initialDataSaver: Boolean, initialQuality: AudioQuality) {
-        // Downloader
         downloader = SongDownloader(activity).apply {
             audioQuality = initialQuality
             init(onInitFailed = { error ->
@@ -171,7 +153,6 @@ class AppCoordinator(private val activity: AppCompatActivity) {
             })
         }
 
-        // Web Manager & Ad Skip Observer (Terisolasi dari bypass engine)
         val webView = activity.findViewById<KeepAliveWebView>(R.id.webViewYoutubeMusic)
         audioFxManager = AudioFxManager(activity, webView).apply {
             onStateChanged = { fxState ->
@@ -305,7 +286,6 @@ class AppCoordinator(private val activity: AppCompatActivity) {
             }
         }
 
-        // Offline Player Manager
         offlinePlayer = OfflinePlayerManager().apply {
             onMediaPlayerPrepared = { mp ->
                 audioFxManager.attachToMediaPlayer(mp)
@@ -513,8 +493,6 @@ class AppCoordinator(private val activity: AppCompatActivity) {
             }
         }
     }
-
-    // Event handlers: navigasi player dan unduhan
 
     fun handlePrevious() {
         if (offlinePlayer.isOfflineActive) {
@@ -780,8 +758,6 @@ class AppCoordinator(private val activity: AppCompatActivity) {
         )
     }
 
-    // Dialog dan manajemen file offline
-
     fun showOfflineFiles() {
         val files = FileUtils.getOfflineAudioFiles()
         offlinePlayer.setPlaylist(files)
@@ -1035,8 +1011,6 @@ class AppCoordinator(private val activity: AppCompatActivity) {
         viewController.updateSleepTimerButton(0L)
     }
 
-    // Kontrol Audio FX (disiapkan untuk UI Audio FX Studio)
-
     fun getAudioFxState(): AudioFxState = audioFxManager.state
 
     fun applySpeedPreset(preset: SpeedPreset) {
@@ -1066,8 +1040,6 @@ class AppCoordinator(private val activity: AppCompatActivity) {
     fun resetAudioFx() {
         audioFxManager.resetAll()
     }
-
-    // Statistik mendengar lokal & Smart Auto-Download
 
     fun getListeningStatsSummary(
         window: StatsTimeWindow = StatsTimeWindow.LAST_7_DAYS,
@@ -1109,7 +1081,6 @@ class AppCoordinator(private val activity: AppCompatActivity) {
             return
         }
 
-        // Cek file duplikat offline di background thread sebelum memicu dialog atau unduhan otomatis.
         kotlin.concurrent.thread(name = "ytm-smart-dl-check") {
             val alreadyDownloaded = try {
                 downloader.findDuplicateFile(candidate.title) != null ||
@@ -1203,8 +1174,6 @@ class AppCoordinator(private val activity: AppCompatActivity) {
             }
         )
     }
-
-    // Lifecycle dan back handlers
 
     fun onResume() {
         streamOptimizer.setWindowFocused(activity.hasWindowFocus())

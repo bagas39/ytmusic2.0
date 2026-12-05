@@ -2,9 +2,6 @@ package com.bagas39.ytmusic2.util
 
 object FormatUtils {
 
-    /**
-     * Mengonversi durasi milidetik ke format "mm:ss" atau "h:mm:ss".
-     */
     fun formatDuration(millis: Int): String {
         if (millis <= 0) return "00:00"
         val totalSeconds = millis / 1000
@@ -19,9 +16,6 @@ object FormatUtils {
         }
     }
 
-    /**
-     * Mengonversi ukuran file byte ke representasi "X.X MB".
-     */
     fun formatFileSizeMb(bytes: Long): String {
         return "%.1f MB".format(bytes / (1024.0 * 1024.0))
     }

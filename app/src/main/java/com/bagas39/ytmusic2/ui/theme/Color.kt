@@ -2,7 +2,6 @@ package com.bagas39.ytmusic2.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-// Shared Obsidian Crimson palette verified with WCAG AA (>= 4.5:1 text, >= 3.0:1 interactive borders).
 object YtmPalette {
     val ObsidianBg = Color(0xFF0A0A0A)
     val SheetBg = Color(0xFF121212)

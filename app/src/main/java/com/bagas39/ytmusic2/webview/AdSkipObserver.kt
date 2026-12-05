@@ -4,12 +4,6 @@ import android.annotation.SuppressLint
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
 
-/**
- * AdSkipObserver bertugas mengaudit penampung objek iklan mentah (window._ytmStrippedPayloads)
- * dari luar mesin bypass utama.
- * Membedakan placeholder kosong (clientForecastingAdRenderer) dari iklan video nyata (1 atau 2 bertumpuk)
- * serta mengekstrak durasi detik asli dari metadata iklan tersebut.
- */
 class AdSkipObserver(private val webView: WebView) {
 
     var onAdsSkipped: ((count: Int, durationSeconds: Int) -> Unit)? = null

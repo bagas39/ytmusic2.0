@@ -64,10 +64,6 @@ import com.bagas39.ytmusic2.ui.theme.YtmPalette
 import com.bagas39.ytmusic2.util.FormatUtils
 import kotlinx.coroutines.delay
 
-/**
- * Hub menu kontrol audio terpusat (Audio FX Studio, Music Wrapped, Sleep Timer, dan Kualitas Audio)
- * agar pengaturan pemutaran mudah diakses tanpa memenuhi baris dock utama.
- */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ControlMenuSheet(

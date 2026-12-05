@@ -222,8 +222,7 @@ class StreamMediaOptimizer(private val webView: WebView) {
                     var isPageOpen = !!((layout && (layout.hasAttribute('player-page-open') || layout.getAttribute('player-ui-state') === 'PLAYER_PAGE_OPEN')) ||
                                         (playerPage && playerPage.hasAttribute('player-page-open')));
 
-                    // Jika full player tidak dibuka (misal diminimize ke mini player atau di halaman playlist/home),
-                    // sembunyikan visualizer overlay agar tidak nyangkut.
+                    // Hide visualizer overlay outside the full player view.
                     if (!isPageOpen) {
                         if (existing) {
                             existing.style.display = 'none';
@@ -253,7 +252,6 @@ class StreamMediaOptimizer(private val webView: WebView) {
                         return;
                     }
 
-                    // Fast-path: jika visualizer sudah terpasang rapi di DOM yang aktif dan memenuhi kondisi tampilan
                     if (existing && existing.parentElement && existing.parentElement.isConnected && existing.style.display !== 'none') {
                         var isPlaying = !!(v && !v.paused && !v.ended);
                         var targetClass = isPlaying ? 'is-playing' : 'is-paused';

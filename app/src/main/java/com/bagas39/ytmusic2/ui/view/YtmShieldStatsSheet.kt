@@ -61,10 +61,6 @@ import androidx.compose.ui.unit.sp
 import com.bagas39.ytmusic2.ui.theme.YtmPalette
 import kotlinx.coroutines.delay
 
-/**
- * Sheet khusus YTM Shield yang menampilkan statistik blokir iklan lokal
- * serta toggle cepat Mode Audio Saja (hemat kuota 144p).
- */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun YtmShieldStatsSheet(

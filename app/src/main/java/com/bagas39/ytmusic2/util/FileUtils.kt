@@ -20,9 +20,6 @@ object FileUtils {
     const val LYRICS_DIR = "YTMusic2/Lyrics"
     const val COVERS_DIR = "YTMusic2/Covers"
 
-    /**
-     * Mengambil direktori dasar YTMusic2 di folder Download publik perangkat.
-     */
     fun getBaseDir(): File {
         val dir = File(
             Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
@@ -32,9 +29,6 @@ object FileUtils {
         return dir
     }
 
-    /**
-     * Mengambil direktori unduhan audio aplikasi di folder Download publik perangkat.
-     */
     fun getDownloadDir(): File {
         val dir = File(
             Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
@@ -44,9 +38,6 @@ object FileUtils {
         return dir
     }
 
-    /**
-     * Mengambil direktori khusus file lirik (.lrc) terpisah dari folder lagu.
-     */
     fun getLyricsDir(): File {
         val dir = File(
             Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
@@ -56,9 +47,6 @@ object FileUtils {
         return dir
     }
 
-    /**
-     * Mengambil direktori khusus gambar sampul album (.jpg / .png).
-     */
     fun getCoversDir(): File {
         val dir = File(
             Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
@@ -68,24 +56,14 @@ object FileUtils {
         return dir
     }
 
-    /**
-     * Mengembalikan file `.lrc` pendamping di folder `YTMusic2/Lyrics/` untuk suatu file audio.
-     */
     fun getCompanionLrcFile(audioFile: File): File {
         return File(getLyricsDir(), "${audioFile.nameWithoutExtension}.lrc")
     }
 
-    /**
-     * Mengembalikan file sampul album pendamping di folder `YTMusic2/Covers/` untuk suatu file audio.
-     */
     fun getCompanionCoverFile(audioFile: File): File {
         return File(getCoversDir(), "${audioFile.nameWithoutExtension}.jpg")
     }
 
-    /**
-     * Menghapus file audio beserta seluruh file pendampingnya (.lrc di Lyrics/,
-     * file .lrc legacy di Downloads/, serta sampul di Covers/).
-     */
     fun deleteSongAndCompanions(audioFile: File): Boolean {
         val deleted = audioFile.delete()
         if (deleted) {
@@ -105,9 +83,6 @@ object FileUtils {
         return deleted
     }
 
-    /**
-     * Memeriksa apakah ekstensi file merupakan format audio yang didukung.
-     */
     fun isAudio(name: String): Boolean {
         val lower = name.lowercase()
         return lower.endsWith(".mp3") || lower.endsWith(".m4a") ||
@@ -116,19 +91,12 @@ object FileUtils {
             lower.endsWith(".flac") || lower.endsWith(".wav")
     }
 
-    /**
-     * Memeriksa apakah ekstensi file merupakan format gambar sampul.
-     */
     fun isImage(name: String): Boolean {
         val lower = name.lowercase()
         return lower.endsWith(".jpg") || lower.endsWith(".jpeg") ||
             lower.endsWith(".png") || lower.endsWith(".webp")
     }
 
-    /**
-     * Memindahkan file gambar thumbnail yang tertinggal di `YTMusic2/Downloads/`
-     * ke `YTMusic2/Covers/` agar folder lagu tetap bersih dari file gambar.
-     */
     fun moveStrayThumbnailsToCoversDir() {
         val downloadDir = getDownloadDir()
         val coversDir = getCoversDir()
@@ -145,9 +113,6 @@ object FileUtils {
         }
     }
 
-    /**
-     * Mengambil seluruh file audio yang ada di direktori unduhan (diurutkan dari yang terbaru).
-     */
     fun getOfflineAudioFiles(): List<File> {
         val dir = getDownloadDir()
         return dir.listFiles { f -> f.isFile && isAudio(f.name) }
@@ -155,9 +120,6 @@ object FileUtils {
             ?: emptyList()
     }
 
-    /**
-     * Membuka file audio menggunakan pemutar musik eksternal yang terpasang di HP.
-     */
     fun openFileWithExternalApp(context: Context, file: File) {
         try {
             val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
@@ -172,9 +134,6 @@ object FileUtils {
         }
     }
 
-    /**
-     * Membagikan file audio ke aplikasi lain (WhatsApp, Telegram, Bluetooth, dll).
-     */
     fun shareFile(context: Context, file: File) {
         try {
             val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
@@ -189,15 +148,10 @@ object FileUtils {
         }
     }
 
-    /**
-     * Membuka folder unduhan dengan urutan fallback dari DocumentsContract, DownloadManager, FileProvider,
-     * hingga penyalinan path ke clipboard jika sistem operasi membatasi direktori view.
-     */
     fun openDownloadFolder(activity: Activity) {
         val dir = getDownloadDir()
         val path = dir.absolutePath
 
-        // 1. Coba buka folder spesifik via DocumentsContract
         try {
             val uri = DocumentsContract.buildDocumentUri(
                 "com.android.externalstorage.documents",
@@ -212,7 +166,6 @@ object FileUtils {
             return
         } catch (_: Exception) {}
 
-        // 2. Coba buka folder Download via DocumentsContract
         try {
             val uri = DocumentsContract.buildDocumentUri(
                 "com.android.externalstorage.documents",
@@ -227,7 +180,6 @@ object FileUtils {
             return
         } catch (_: Exception) {}
 
-        // 3. Coba buka lewat DownloadManager bawaan Android
         try {
             val dmIntent = Intent(DownloadManager.ACTION_VIEW_DOWNLOADS).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -236,7 +188,6 @@ object FileUtils {
             return
         } catch (_: Exception) {}
 
-        // 4. Coba buka lewat FileProvider modern
         try {
             val contentUri = FileProvider.getUriForFile(activity, "${activity.packageName}.fileprovider", dir)
             val fpIntent = Intent(Intent.ACTION_VIEW).apply {
@@ -248,7 +199,6 @@ object FileUtils {
             return
         } catch (_: Exception) {}
 
-        // 5. Fallback: salin path ke clipboard dan beri petunjuk
         val clipboard = activity.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         val clip = ClipData.newPlainText("Download Path", path)
         clipboard.setPrimaryClip(clip)

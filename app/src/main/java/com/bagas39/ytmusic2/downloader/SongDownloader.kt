@@ -50,7 +50,7 @@ class SongDownloader(private val context: Context) {
     fun init(onInitFailed: ((String) -> Unit)? = null) {
         try {
             YoutubeDL.getInstance().init(context)
-            // Update yt-dlp binary dan bersihkan cache FFmpeg penuh peninggalan versi lama
+            // Remove legacy bundled FFmpeg cache left by older installs.
             thread {
                 try {
                     val legacyFfmpegDir = File(context.noBackupFilesDir, "youtubedl-android/packages/ffmpeg")
@@ -69,9 +69,6 @@ class SongDownloader(private val context: Context) {
         }
     }
 
-    /**
-     * Memeriksa apakah file audio dengan judul serupa sudah pernah diunduh.
-     */
     fun findDuplicateFile(title: String): File? {
         if (title.isBlank()) return null
         val existingFiles = FileUtils.getOfflineAudioFiles()
@@ -103,9 +100,6 @@ class SongDownloader(private val context: Context) {
         }
     }
 
-    /**
-     * Menambahkan permintaan unduhan lagu ke dalam antrean (FIFO).
-     */
     fun downloadSong(
         videoId: String,
         title: String,
@@ -120,7 +114,6 @@ class SongDownloader(private val context: Context) {
     ) {
         val displayTitle = if (title.isNotBlank()) title else "Lagu ($videoId)"
 
-        // Cek duplikat jika tidak dipaksa unduh ulang
         if (!forceDownload && title.isNotBlank()) {
             val duplicate = findDuplicateFile(title)
             if (duplicate != null) {
@@ -142,7 +135,6 @@ class SongDownloader(private val context: Context) {
         )
 
         synchronized(this) {
-            // Cek apakah item yang sama sedang aktif diunduh atau sudah ada di antrean
             if (activeVideoId == videoId) {
                 onError?.invoke(displayTitle, "Lagu ini sedang dalam proses pengunduhan")
                 return
@@ -236,7 +228,6 @@ class SongDownloader(private val context: Context) {
                 errorMessage = e.message ?: "Kesalahan tidak diketahui"
             }
 
-            // Pindahkan file gambar thumbnail yang tertinggal di Downloads/ ke Covers/
             try {
                 FileUtils.moveStrayThumbnailsToCoversDir()
             } catch (_: Exception) {}

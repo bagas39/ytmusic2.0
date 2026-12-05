@@ -18,10 +18,7 @@ object PermissionHelper {
     const val STORAGE_PERMISSION_REQUEST = 200
     const val NOTIFICATION_PERMISSION_REQUEST = 101
 
-    /**
-     * Memeriksa apakah izin penyimpanan telah diberikan.
-     * Untuk Android 11+ (API 30+), Scoped Storage berlaku sehingga tidak perlu izin runtime storage.
-     */
+    // Android 11+ (API 30+) uses Scoped Storage and requires no runtime storage permission.
     fun hasStoragePermission(context: Context): Boolean {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) return true
         return ContextCompat.checkSelfPermission(
@@ -30,9 +27,6 @@ object PermissionHelper {
         ) == PackageManager.PERMISSION_GRANTED
     }
 
-    /**
-     * Meminta izin penyimpanan legacy (Android 10 ke bawah).
-     */
     fun requestStoragePermission(activity: Activity) {
         ActivityCompat.requestPermissions(
             activity,
@@ -41,9 +35,6 @@ object PermissionHelper {
         )
     }
 
-    /**
-     * Meminta izin notifikasi runtime untuk Android 13+ (API 33+).
-     */
     fun checkAndRequestNotificationPermission(activity: Activity) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             if (ContextCompat.checkSelfPermission(
@@ -60,9 +51,6 @@ object PermissionHelper {
         }
     }
 
-    /**
-     * Memeriksa apakah aplikasi sudah masuk daftar pengecualian optimasi baterai (Doze Mode).
-     */
     fun isBatteryOptimizationIgnored(context: Context): Boolean {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
             val powerManager = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
@@ -71,9 +59,6 @@ object PermissionHelper {
         return true
     }
 
-    /**
-     * Meminta sistem untuk mengabaikan optimasi baterai agar pemutaran latar belakang tidak dimatikan saat ponsel idle/diletakkan.
-     */
     @SuppressLint("BatteryLife")
     fun requestIgnoreBatteryOptimization(activity: Activity) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !isBatteryOptimizationIgnored(activity)) {

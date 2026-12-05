@@ -9,15 +9,8 @@ import androidx.appcompat.app.AlertDialog
 import com.bagas39.ytmusic2.util.FormatUtils
 import java.io.File
 
-/**
- * Mengelola pembuatan dan penayangan seluruh dialog pada aplikasi.
- * Memisahkan tanggung jawab UI dialog dari Activity dan Coordinator.
- */
 class AppDialogManager(private val context: Context) {
 
-    /**
-     * Dialog konfirmasi saat lagu yang sama sudah pernah diunduh sebelumnya.
-     */
     fun showDuplicateConfirmDialog(
         existingFile: File,
         onRedownload: () -> Unit,
@@ -32,9 +25,6 @@ class AppDialogManager(private val context: Context) {
             .show()
     }
 
-    /**
-     * Dialog tawaran Smart Auto-Download saat lagu daring diputar lebih dari 3 kali.
-     */
     fun showSmartAutoDownloadDialog(
         title: String,
         artist: String,
@@ -58,9 +48,6 @@ class AppDialogManager(private val context: Context) {
             .show()
     }
 
-    /**
-     * Dialog daftar lagu offline atau dialog kosong jika belum ada file.
-     */
     fun showOfflineFilesDialog(
         files: List<File>,
         storagePath: String,
@@ -95,9 +82,6 @@ class AppDialogManager(private val context: Context) {
             .show()
     }
 
-    /**
-     * Dialog pilihan ganda untuk menghapus banyak lagu offline beserta file `.lrc` dan sampulnya sekaligus.
-     */
     fun showBatchDeleteDialog(
         files: List<File>,
         hasLyricsPredicate: (File) -> Boolean = { false },
@@ -160,9 +144,6 @@ class AppDialogManager(private val context: Context) {
         dialog.show()
     }
 
-    /**
-     * Dialog menu aksi pada file audio tertentu (Putar, Buka aplikasi lain, Share, Kelola Lirik, Hapus).
-     */
     fun showFileActionDialog(
         file: File,
         hasLyrics: Boolean = false,
@@ -200,9 +181,6 @@ class AppDialogManager(private val context: Context) {
             .show()
     }
 
-    /**
-     * Dialog konfirmasi sebelum menghapus riwayat putaran lokal dari Music Wrapped.
-     */
     fun showClearListeningHistoryDialog(onConfirmClear: () -> Unit) {
         AlertDialog.Builder(context)
             .setTitle("Reset Riwayat Putaran?")
@@ -215,9 +193,6 @@ class AppDialogManager(private val context: Context) {
             .show()
     }
 
-    /**
-     * Dialog konfirmasi sebelum menghapus file lagu offline secara permanen.
-     */
     fun showDeleteConfirmDialog(
         file: File,
         onConfirmDelete: () -> Unit
@@ -230,9 +205,6 @@ class AppDialogManager(private val context: Context) {
             .show()
     }
 
-    /**
-     * Dialog pilihan waktu Sleep Timer (Pengatur Waktu Tidur).
-     */
     fun showSleepTimerDialog(
         isActive: Boolean,
         remainingText: String?,
@@ -267,9 +239,6 @@ class AppDialogManager(private val context: Context) {
         builder.show()
     }
 
-    /**
-     * Dialog input angka menit custom untuk Sleep Timer.
-     */
     private fun showCustomSleepTimerInputDialog(onSelectMinutes: (Int) -> Unit) {
         val density = context.resources.displayMetrics.density
         val paddingHorizontal = (20 * density).toInt()

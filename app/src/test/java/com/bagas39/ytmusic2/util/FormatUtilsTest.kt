@@ -26,7 +26,7 @@ class FormatUtilsTest {
 
     @Test
     fun testFormatFileSizeMb() {
-        val bytes = 1024L * 1024L * 5 // 5 MB
+        val bytes = 1024L * 1024L * 5
         val formatted = FormatUtils.formatFileSizeMb(bytes)
         // Format could use comma or period depending on locale, verify MB is present
         assert(formatted.contains("5") && formatted.endsWith("MB"))

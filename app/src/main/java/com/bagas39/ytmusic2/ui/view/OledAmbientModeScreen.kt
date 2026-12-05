@@ -863,7 +863,6 @@ private fun VinylDiscCenterpiece(
                 }
             }
 
-            // Center spindle hole anchors the rotating platter.
             Box(
                 modifier = Modifier
                     .size(16.dp)

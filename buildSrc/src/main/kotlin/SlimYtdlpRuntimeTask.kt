@@ -10,10 +10,6 @@ import org.gradle.api.tasks.PathSensitive
 import org.gradle.api.tasks.PathSensitivity
 import org.gradle.api.tasks.TaskAction
 
-/**
- * Extracts `youtubedl-android`'s `library` AAR and writes slimmed per-ABI `libpython.zip.so`
- * files and the YouTube-focused initial `res/raw/ytdlp` zipapp into variant source directories.
- */
 abstract class SlimYtdlpRuntimeTask : DefaultTask() {
 
     @get:InputFiles

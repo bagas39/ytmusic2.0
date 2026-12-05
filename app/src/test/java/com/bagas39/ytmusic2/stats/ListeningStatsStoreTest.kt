@@ -17,16 +17,13 @@ class ListeningStatsStoreTest {
         store.onTrackStateChanged("Taruh", "Nadin Amizah", true, 0L, 240_000L, false, "vid1")
         nowMs += 8_000L
         store.onPlaybackProgress(8_000L, 240_000L, false)
-        // Ganti ke lagu lain sebelum mencapai ambang 15 detik
         store.onTrackStateChanged("Sorai", "Nadin Amizah", true, 0L, 260_000L, false, "vid2")
         assertEquals(0, store.getTrackPlayCount("Taruh", "Nadin Amizah"))
 
-        // Putar Sorai melewati 15 detik dalam dua langkah
         nowMs += 8_000L
         store.onPlaybackProgress(8_000L, 260_000L, false)
         nowMs += 8_000L
         store.onPlaybackProgress(16_000L, 260_000L, false)
-        // Tick tambahan tidak boleh menggandakan play count di siklus yang sama
         nowMs += 8_000L
         store.onPlaybackProgress(24_000L, 260_000L, false)
         store.flush()
@@ -59,9 +56,7 @@ class ListeningStatsStoreTest {
 
         store.onTrackStateChanged("Hindia - Evaluasi", "", true, 0L, 200_000L, false, "vidEval")
         nowMs += 5_000L
-        // Seek jauh ke depan hanya dalam 5 detik wall-clock
         store.onPlaybackProgress(170_000L, 200_000L, false)
-        // Jeda selama 30 detik tidak boleh menambah durasi dengar
         store.onTrackStateChanged("Hindia - Evaluasi", "", false, 170_000L, 200_000L, false, "vidEval")
         nowMs += 30_000L
         store.onPlaybackProgress(170_000L, 200_000L, false)
@@ -84,7 +79,6 @@ class ListeningStatsStoreTest {
         store.onPlaybackProgress(16_000L, 100_000L, false)
         assertEquals(1, store.getTrackPlayCount("Sekuat Hatimu", "Last Child"))
 
-        // Posisi lagu mendekati akhir (> 70%) lalu berulang ke awal (<= 5s)
         nowMs += 8_000L
         store.onPlaybackProgress(82_000L, 100_000L, false)
         nowMs += 3_000L
@@ -103,7 +97,6 @@ class ListeningStatsStoreTest {
         var nowMs = 1_700_000_000_000L
         val store = ListeningStatsStore(clockMs = { nowMs })
 
-        // 10 hari lalu (di luar jendela 7 hari, masih dalam retensi 30 hari)
         store.onTrackStateChanged("Old Song", "Artist Lama", true, 0L, 180_000L, false, "oldVid")
         nowMs += 8_000L
         store.onPlaybackProgress(8_000L, 180_000L, false)
@@ -111,14 +104,12 @@ class ListeningStatsStoreTest {
         store.onPlaybackProgress(16_000L, 180_000L, false)
         store.onPlaybackStopped(false)
 
-        // Hari ini (+10 hari)
         nowMs += 10L * dayMs
         store.onTrackStateChanged("New Song", "Artist Baru", true, 0L, 180_000L, false, "newVid")
         nowMs += 8_000L
         store.onPlaybackProgress(8_000L, 180_000L, false)
         nowMs += 8_000L
         store.onPlaybackProgress(16_000L, 180_000L, false)
-        // Track tanpa nama artis hanya muncul di topTracks, tidak di topArtists
         store.onTrackStateChanged("Instrumental Unknown", "", true, 0L, 180_000L, true, "")
         nowMs += 8_000L
         store.onPlaybackProgress(8_000L, 180_000L, true)
@@ -156,40 +147,33 @@ class ListeningStatsStoreTest {
             return candidate
         }
 
-        // Putar ke-1, ke-2, ke-3 belum memicu
         assertNull(completeOnlinePlay("Dan", "Sheila On 7", "vidDan"))
         assertNull(completeOnlinePlay("Dan", "Sheila On 7", "vidDan"))
         assertNull(completeOnlinePlay("Dan", "Sheila On 7", "vidDan"))
 
-        // Putar ke-4 (> 3 kali) memicu kandidat
         val fourthTrigger = completeOnlinePlay("Dan", "Sheila On 7", "vidDan")
         assertNotNull(fourthTrigger)
         assertEquals(4, fourthTrigger!!.playCount)
         assertEquals("vidDan", fourthTrigger.videoId)
 
-        // Tandai prompt sudah tampil: cooldown 24 jam aktif
         store.markAutoDownloadPromptShown(fourthTrigger.trackKey)
         nowMs += 2L * hourMs
         assertNull(completeOnlinePlay("Dan", "Sheila On 7", "vidDan"))
 
-        // Lewat 24 jam memicu lagi
         nowMs += 23L * hourMs
         val reTriggered = completeOnlinePlay("Dan", "Sheila On 7", "vidDan")
         assertNotNull(reTriggered)
         assertEquals(6, reTriggered!!.playCount)
 
-        // Dismiss permanen untuk lagu tersebut
         store.dismissAutoDownloadForTrack(reTriggered.trackKey)
         nowMs += 25L * hourMs
         assertNull(completeOnlinePlay("Dan", "Sheila On 7", "vidDan"))
 
-        // Mode OFF menonaktifkan kandidat untuk lagu baru
         store.setSmartAutoDownloadMode(SmartAutoDownloadMode.OFF)
         repeat(4) {
             assertNull(completeOnlinePlay("Sephia", "Sheila On 7", "vidSephia"))
         }
 
-        // Mode offline tidak pernah memicu Smart Auto-Download
         store.setSmartAutoDownloadMode(SmartAutoDownloadMode.SUGGEST)
         repeat(4) {
             store.onTrackStateChanged("Lagu Lokal", "Artis", true, 0L, 200_000L, true, "")
@@ -257,7 +241,6 @@ class ListeningStatsStoreTest {
         assertEquals(".Feast", summary.topTracks.first().artist)
         assertEquals("abc123XYZ01", summary.topTracks.first().lastVideoId)
 
-        // Ensure restore resets isDirty to false
         assertFalse(restored.isDirty)
     }
 

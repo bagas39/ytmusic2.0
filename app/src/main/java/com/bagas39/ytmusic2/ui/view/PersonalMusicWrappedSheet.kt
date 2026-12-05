@@ -66,10 +66,6 @@ import com.bagas39.ytmusic2.stats.TrackStatEntry
 import com.bagas39.ytmusic2.ui.theme.YtmPalette
 import kotlinx.coroutines.delay
 
-/**
- * Panel Personal Music Wrapped yang menampilkan ringkasan waktu dengar lokal,
- * Top 5 lagu dan artis, statistik iklan terblokir, serta pengaturan Smart Auto-Download.
- */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PersonalMusicWrappedSheet(

@@ -2,10 +2,6 @@ package com.bagas39.ytmusic2.lyrics
 
 import kotlin.math.abs
 
-/**
- * Helper murni Kotlin (tanpa ketergantungan Android framework) untuk pembersihan judul,
- * pemecahan judul ganda/medley, pencocokan durasi kandidat lirik, dan tag metadata durasi LRC.
- */
 internal object LyricsMatcher {
 
     private val NOISE_PARENS_REGEX = Regex(
@@ -34,12 +30,10 @@ internal object LyricsMatcher {
             artist = ""
         }
 
-        // Hapus noise dalam tanda kurung dan kata feat./ft. pada judul
         title = NOISE_PARENS_REGEX.replace(title, " ")
         title = FEAT_REGEX.replace(title, "")
         title = MULTISPACE_REGEX.replace(title, " ").trim()
 
-        // Pisahkan "Artist - Title" (termasuk en-dash / em-dash) jika artis belum diketahui
         if (artist.isBlank()) {
             val parts = ARTIST_TITLE_SPLIT_REGEX.split(title, limit = 2)
             if (parts.size == 2 && parts[0].isNotBlank() && parts[1].isNotBlank()) {
@@ -59,7 +53,6 @@ internal object LyricsMatcher {
             .map { it.trim() }
             .filter { it.length >= 2 }
         if (segments.size >= 2) {
-            // Utamakan segmen lengkap terlebih dahulu; sub-segmen dicoba hanya sebagai cadangan
             segments.take(3).forEach { variants.add(it) }
         }
         return variants.toList()
@@ -131,11 +124,7 @@ internal object LyricsMatcher {
         return score
     }
 
-    /**
-     * Soft tie-breaker that penalizes synced LRCs whose first line jumps awkwardly early
-     * (>8s before line 2 despite a fast early verse cadence), breaking exact metadata ties
-     * in favor of cleanly timed syncs without disqualifying solo candidates.
-     */
+    // Penalize synced candidates whose first line jumps >8s early before fast verse lines.
     fun scoreSyncedLineCadence(lines: List<LyricLine>): Int {
         if (lines.size < 4) return 0
         val firstGapMs = lines[1].timeMs - lines[0].timeMs

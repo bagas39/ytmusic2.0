@@ -87,10 +87,6 @@ import com.bagas39.ytmusic2.ui.theme.YtmTheme
 import com.bagas39.ytmusic2.util.FormatUtils
 import kotlinx.coroutines.delay
 
-/**
- * Mengontrol dock kontrol dan panel pemutar offline (Jetpack Compose Material 3)
- * yang duduk di bawah KeepAliveWebView pada layout hybrid XML.
- */
 class PlayerViewController(private val rootView: View) {
 
     constructor(activity: Activity) : this(activity.findViewById<View>(android.R.id.content))
@@ -110,7 +106,6 @@ class PlayerViewController(private val rootView: View) {
     private var isShuffleState by mutableStateOf(false)
     private var repeatModeState by mutableStateOf(RepeatMode.OFF)
 
-    // Ad Counter & Data Saver States
     private var adSkipPopupVisibleState by mutableStateOf(false)
     private var lastSkippedCountState by mutableIntStateOf(1)
     private var lastSkippedSecondsState by mutableIntStateOf(15)
@@ -122,7 +117,6 @@ class PlayerViewController(private val rootView: View) {
     private var dataSaverEnabledState by mutableStateOf(false)
     private var audioQualityState by mutableStateOf(AudioQuality.AUTO)
 
-    // Karaoke Lyrics Sheet States
     private var lyricsSheetVisibleState by mutableStateOf(false)
     private var lyricsContentState by mutableStateOf<LyricsUiState>(LyricsUiState.Idle)
     private var lyricsTrackTitleState by mutableStateOf("")
@@ -139,7 +133,6 @@ class PlayerViewController(private val rootView: View) {
     private var ambientArtworkSourceState by mutableStateOf("")
     private var ambientIsOfflineModeState by mutableStateOf(false)
 
-    // Hoisted Events / Callbacks
     var onPreviousClicked: (() -> Unit)? = null
     var onPlayPauseClicked: (() -> Unit)? = null
     var onNextClicked: (() -> Unit)? = null
@@ -344,7 +337,6 @@ class PlayerViewController(private val rootView: View) {
                     color = YtmPalette.SubtleDivider
                 )
 
-                // Handle geser/ketuk untuk melipat atau membuka dock kontrol
                 Surface(
                     color = Color.Transparent,
                     border = if (isHandleFocused) BorderStroke(1.5.dp, YtmPalette.FocusRing) else null,
@@ -476,7 +468,6 @@ class PlayerViewController(private val rootView: View) {
                                         verticalAlignment = Alignment.CenterVertically,
                                         modifier = Modifier.weight(1f)
                                     ) {
-                                        // Titik penanda aktif saat skip iklan baru terjadi
                                         Box(
                                             modifier = Modifier
                                                 .size(6.dp)

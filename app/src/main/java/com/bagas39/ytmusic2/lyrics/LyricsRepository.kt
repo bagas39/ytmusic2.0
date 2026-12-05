@@ -15,10 +15,6 @@ import java.net.URLEncoder
 import kotlin.concurrent.thread
 import kotlin.math.abs
 
-/**
- * Mengelola pengambilan lirik dari cache lokal (`.lrc`) maupun rantai API publik
- * (LRCLIB -> NetEase -> KuGou -> Lyrics.ovh), serta menyimpan file `.lrc` pendamping untuk lagu offline.
- */
 object LyricsRepository {
 
     private const val LRCLIB_SEARCH_URL = "https://lrclib.net/api/search"
@@ -45,20 +41,12 @@ object LyricsRepository {
         val result: LyricsResult
     )
 
-    /**
-     * Membersihkan judul dan nama artis dari embel-embel umum YouTube agar pencarian
-     * lirik di LRCLIB lebih akurat.
-     */
     fun sanitizeTitleAndArtist(rawTitle: String, rawArtist: String): Pair<String, String> =
         LyricsMatcher.sanitizeTitleAndArtist(rawTitle, rawArtist)
 
     internal fun extractTitleSearchVariants(cleanTitle: String): List<String> =
         LyricsMatcher.extractTitleSearchVariants(cleanTitle)
 
-    /**
-     * Mencari file `.lrc` lokal di `YTMusic2/Lyrics/` (atau lokasi legacy) yang cocok
-     * untuk lagu offline tertentu atau berdasarkan judul.
-     */
     fun findLocalLrcFile(title: String, offlineFile: File? = null): File? {
         if (offlineFile != null) {
             val companion = FileUtils.getCompanionLrcFile(offlineFile)
@@ -91,17 +79,10 @@ object LyricsRepository {
         return null
     }
 
-    /**
-     * Mengecek apakah file audio offline sudah memiliki file lirik `.lrc` lokal.
-     */
     fun hasLocalLyrics(audioFile: File): Boolean {
         return findLocalLrcFile(audioFile.nameWithoutExtension, audioFile) != null
     }
 
-    /**
-     * Menghapus file `.lrc` lokal milik file audio offline dari `YTMusic2/Lyrics/`
-     * (beserta lokasi legacy jika ada) dan membersihkan entri memory cache-nya.
-     */
     fun deleteLocalLyrics(audioFile: File): Boolean {
         var deletedAny = false
         val companion = FileUtils.getCompanionLrcFile(audioFile)
@@ -125,9 +106,6 @@ object LyricsRepository {
         return deletedAny
     }
 
-    /**
-     * Mengukur durasi file audio lokal dalam milidetik via [MediaMetadataRetriever] secara aman.
-     */
     fun extractAudioDurationMs(audioFile: File?): Long {
         if (audioFile == null || !audioFile.isFile || !audioFile.canRead()) return 0L
         val retriever = MediaMetadataRetriever()
@@ -152,9 +130,6 @@ object LyricsRepository {
     internal fun formatLrcWithDurationTag(rawLrc: String, durationMs: Long): String =
         LyricsMatcher.formatLrcWithDurationTag(rawLrc, durationMs)
 
-    /**
-     * Menyimpan konten LRC dalam encoding UTF-8 secara aman ke [targetFile].
-     */
     fun saveLrcToFile(lrcContent: String, targetFile: File): Boolean {
         if (lrcContent.isBlank()) return false
         return try {
@@ -168,13 +143,6 @@ object LyricsRepository {
         }
     }
 
-    /**
-     * Mengambil lirik secara asynchronous: memprioritaskan file `.lrc` lokal di `YTMusic2/Lyrics/`,
-     * lalu memory cache, dan terakhir rantai API (LRCLIB -> NetEase -> KuGou -> Lyrics.ovh).
-     * Jika file `.lrc` lokal belum memiliki tag durasi yang cocok dengan audio offline aktual,
-     * penyedia daring akan dicek ulang agar versi sinkronisasi yang sesuai durasi diprioritaskan.
-     * Hasil dikirim kembali ke main thread melalui [onResult].
-     */
     fun getLyricsAsync(
         title: String,
         artist: String = "",
@@ -196,7 +164,6 @@ object LyricsRepository {
                 val resolvedDurationMs = if (durationMs > 0L) durationMs else extractAudioDurationMs(offlineFile)
                 val cacheKey = buildCacheKey(cleanTitle, cleanArtist, resolvedDurationMs)
 
-                // 1. Cek file .lrc lokal terlebih dahulu kecuali dipaksa cari ulang
                 val localFile = if (!ignoreLocalCache) findLocalLrcFile(effectiveTitle, offlineFile) else null
                 if (localFile != null) {
                     val raw = localFile.readText(Charsets.UTF_8)
@@ -230,13 +197,11 @@ object LyricsRepository {
                     }
                     finalLocal?.also { memoryCache.put(cacheKey, it) }
                 } else {
-                    // 2. Cek in-memory LRU cache (bila tidak force-refresh), atau 3. Ambil dari penyedia lirik
                     val cached = if (!ignoreLocalCache) memoryCache.get(cacheKey) else null
                     val resolved = cached
                         ?: fetchLyricsWithFallbacks(cleanTitle, cleanArtist, resolvedDurationMs)?.also { fetched ->
                             memoryCache.put(cacheKey, fetched)
                         }
-                    // Jika lagu offline ada dan ditemukan lirik sinkron, simpan otomatis ke YTMusic2/Lyrics/
                     if (offlineFile != null && resolved != null && resolved.isSynced && resolved.rawLrc.isNotBlank()) {
                         val companion = FileUtils.getCompanionLrcFile(offlineFile)
                         saveLrcToFile(formatLrcWithDurationTag(resolved.rawLrc, resolvedDurationMs), companion)
@@ -251,10 +216,6 @@ object LyricsRepository {
         }
     }
 
-    /**
-     * Mengunduh lirik secara sinkron (dipanggil dari background thread [SongDownloader])
-     * dan menyimpannya sebagai file `.lrc` pendamping di `YTMusic2/Lyrics/`.
-     */
     fun downloadAndSaveLrcForOfflineSong(
         title: String,
         artist: String = "",
@@ -288,11 +249,6 @@ object LyricsRepository {
         return if (saveLrcToFile(contentToSave, targetFile)) targetFile else null
     }
 
-    /**
-     * Mencoba penyedia lirik secara berurutan (LRCLIB -> NetEase -> KuGou -> Lyrics.ovh).
-     * Mengutamakan lirik sinkron (`isSynced == true`) dan memecah judul ganda jika judul utuh
-     * tidak menghasilkan lirik sinkron di penyedia terkait.
-     */
     private fun fetchLyricsWithFallbacks(
         cleanTitle: String,
         cleanArtist: String,

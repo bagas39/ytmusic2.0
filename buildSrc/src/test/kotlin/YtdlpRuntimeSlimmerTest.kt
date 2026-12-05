@@ -56,6 +56,31 @@ class YtdlpRuntimeSlimmerTest {
                 ByteArray(16) { 4 },
                 0b1_000_000_111_101_101
             )
+            addEntry("usr/lib/libc++_shared.so", ByteArray(8) { 1 }, 0b1_000_000_111_101_101)
+            addEntry("usr/lib/libsqlite3.so.3.50.4", ByteArray(8) { 1 }, 0b1_000_000_111_101_101)
+            addEntry(
+                "usr/lib/libsqlite3.so",
+                "libsqlite3.so.3.50.4".toByteArray(StandardCharsets.UTF_8),
+                0b1_010_000_111_111_111
+            )
+            addEntry("usr/lib/ossl-modules/legacy.so", ByteArray(8) { 1 }, 0b1_000_000_111_101_101)
+            addEntry("usr/lib/python3.12/site-packages/Cryptodome/Cipher/AES.py", ByteArray(8) { 1 }, 0b1_000_000_110_100_100)
+            addEntry("usr/lib/python3.12/lib-dynload/_decimal.cpython-312.so", ByteArray(8) { 1 }, 0b1_000_000_111_101_101)
+            addEntry("usr/lib/python3.12/multiprocessing/pool.py", ByteArray(8) { 1 }, 0b1_000_000_110_100_100)
+            addEntry("usr/lib/python3.12/concurrent/futures/process.py", ByteArray(8) { 1 }, 0b1_000_000_110_100_100)
+            addEntry("usr/lib/python3.12/encodings/cp037.py", ByteArray(8) { 1 }, 0b1_000_000_110_100_100)
+            addEntry("usr/lib/python3.12/tempfile.py.orig", ByteArray(8) { 1 }, 0b1_000_000_110_100_100)
+            addEntry("usr/lib/libcrypto.so.3", ByteArray(8) { 2 }, 0b1_000_000_111_101_101)
+            addEntry("usr/lib/libssl.so.3", ByteArray(8) { 2 }, 0b1_000_000_111_101_101)
+            addEntry("usr/lib/python3.12/site-packages/mutagen/mp3.py", ByteArray(8) { 2 }, 0b1_000_000_110_100_100)
+            addEntry("usr/lib/python3.12/asyncio/tasks.py", ByteArray(8) { 2 }, 0b1_000_000_110_100_100)
+            addEntry("usr/lib/python3.12/lib-dynload/_asyncio.cpython-312.so", ByteArray(8) { 2 }, 0b1_000_000_111_101_101)
+            addEntry("usr/lib/python3.12/lib-dynload/unicodedata.cpython-312.so", ByteArray(8) { 2 }, 0b1_000_000_111_101_101)
+            addEntry("usr/lib/python3.12/dis.py", ByteArray(8) { 2 }, 0b1_000_000_110_100_100)
+            addEntry("usr/lib/python3.12/_pydecimal.py", ByteArray(8) { 2 }, 0b1_000_000_110_100_100)
+            addEntry("usr/lib/python3.12/encodings/utf_8.py", ByteArray(8) { 2 }, 0b1_000_000_110_100_100)
+            addEntry("usr/lib/python3.12/encodings/idna.py", ByteArray(8) { 2 }, 0b1_000_000_110_100_100)
+            addEntry("usr/lib/python3.12/concurrent/futures/thread.py", ByteArray(8) { 2 }, 0b1_000_000_110_100_100)
         }
 
         val slimZip = tempFolder.newFile("python-out.zip")
@@ -76,6 +101,29 @@ class YtdlpRuntimeSlimmerTest {
             assertNull(zf.getEntry("usr/lib/libform.so"))
             assertNull(zf.getEntry("usr/lib/python3.12/lib-dynload/_testcapi.cpython-312.so"))
             assertNull(zf.getEntry("usr/lib/python3.12/lib-dynload/_codecs_cn.cpython-312.so"))
+
+            assertNull(zf.getEntry("usr/lib/libc++_shared.so"))
+            assertNull(zf.getEntry("usr/lib/libsqlite3.so.3.50.4"))
+            assertNull(zf.getEntry("usr/lib/libsqlite3.so"))
+            assertNull(zf.getEntry("usr/lib/ossl-modules/legacy.so"))
+            assertNull(zf.getEntry("usr/lib/python3.12/site-packages/Cryptodome/Cipher/AES.py"))
+            assertNull(zf.getEntry("usr/lib/python3.12/lib-dynload/_decimal.cpython-312.so"))
+            assertNull(zf.getEntry("usr/lib/python3.12/multiprocessing/pool.py"))
+            assertNull(zf.getEntry("usr/lib/python3.12/concurrent/futures/process.py"))
+            assertNull(zf.getEntry("usr/lib/python3.12/encodings/cp037.py"))
+            assertNull(zf.getEntry("usr/lib/python3.12/tempfile.py.orig"))
+
+            assertNotNull(zf.getEntry("usr/lib/libcrypto.so.3"))
+            assertNotNull(zf.getEntry("usr/lib/libssl.so.3"))
+            assertNotNull(zf.getEntry("usr/lib/python3.12/site-packages/mutagen/mp3.py"))
+            assertNotNull(zf.getEntry("usr/lib/python3.12/asyncio/tasks.py"))
+            assertNotNull(zf.getEntry("usr/lib/python3.12/lib-dynload/_asyncio.cpython-312.so"))
+            assertNotNull(zf.getEntry("usr/lib/python3.12/lib-dynload/unicodedata.cpython-312.so"))
+            assertNotNull(zf.getEntry("usr/lib/python3.12/dis.py"))
+            assertNotNull(zf.getEntry("usr/lib/python3.12/_pydecimal.py"))
+            assertNotNull(zf.getEntry("usr/lib/python3.12/encodings/utf_8.py"))
+            assertNotNull(zf.getEntry("usr/lib/python3.12/encodings/idna.py"))
+            assertNotNull(zf.getEntry("usr/lib/python3.12/concurrent/futures/thread.py"))
         }
     }
 

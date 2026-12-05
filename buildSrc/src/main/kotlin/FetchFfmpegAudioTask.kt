@@ -14,10 +14,6 @@ import org.gradle.api.tasks.Optional
 import org.gradle.api.tasks.OutputDirectory
 import org.gradle.api.tasks.TaskAction
 
-/**
- * Resolves, SHA-256 verifies, and extracts the 4-ABI custom audio-only FFmpeg bundle
- * into Gradle-managed variant `jniLibs` without committing large native binaries on `main`.
- */
 object FfmpegAudioBundleExtractor {
 
     private val REQUIRED_ABIS = listOf("arm64-v8a", "armeabi-v7a", "x86", "x86_64")

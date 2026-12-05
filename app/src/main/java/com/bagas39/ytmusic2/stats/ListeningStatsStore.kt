@@ -2,10 +2,6 @@ package com.bagas39.ytmusic2.stats
 
 import com.bagas39.ytmusic2.lyrics.LyricsMatcher
 
-/**
- * Mesin pelacakan statistik pemutaran lokal, penghitung iklan terblokir,
- * dan pemicu Smart Auto-Download murni Kotlin tanpa ketergantungan Android framework.
- */
 class ListeningStatsStore(
     private val clockMs: () -> Long = { System.currentTimeMillis() }
 ) {
@@ -63,9 +59,7 @@ class ListeningStatsStore(
 
     fun getAutoDownloadThreshold(): Int = autoDownloadThreshold
 
-    /**
-     * Menyerap total statistik iklan lama dari SharedPreferences agar riwayat sebelum v1.3.0 tidak hilang.
-     */
+    // Migrate legacy ad-block totals from SharedPreferences.
     fun syncLegacyAdTotals(legacyAdsSkipped: Int, legacyAdSecondsSaved: Int) {
         val safeAds = legacyAdsSkipped.coerceAtLeast(0)
         val safeSec = when {

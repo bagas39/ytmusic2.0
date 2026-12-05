@@ -190,7 +190,6 @@ class OfflinePlayerManager {
 
         when (repeatMode) {
             RepeatMode.ONE -> {
-                // Ulang lagu yang sama
                 seekTo(0)
                 try {
                     mediaPlayer?.start()
@@ -200,12 +199,10 @@ class OfflinePlayerManager {
                 }
             }
             RepeatMode.ALL -> {
-                // Putar lagu berikutnya, jika sudah di akhir ulangi dari indeks 0
                 val nextIndex = (currentIndex + 1) % playlist.size
                 playSongAtIndex(nextIndex)
             }
             RepeatMode.OFF -> {
-                // Putar lagu berikutnya, jika sudah di akhir daftar maka stop
                 val nextIndex = currentIndex + 1
                 if (nextIndex < playlist.size) {
                     playSongAtIndex(nextIndex)

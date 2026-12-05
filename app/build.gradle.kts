@@ -7,9 +7,9 @@ plugins {
 
 val youtubedlVersion = "0.18.1"
 val ffmpegAudioBundleUrl =
-    "https://github.com/bagas39/ffmpeg-android-audio/releases/download/v7.1.1-audio-1/ffmpeg-audio-android-v7.1.1-audio-1.zip"
+    "https://github.com/bagas39/ffmpeg-android-audio/releases/download/v7.1.1-audio-2/ffmpeg-audio-android-v7.1.1-audio-2.zip"
 val ffmpegAudioBundleSha256 =
-    "c1df022a0a3ec4a36cf06bd4a33fd10c92ce5e6418db87d9505a7da237395f03"
+    "3a2cb208958697d8734bd2255a110ce04e3363d2382e6086312e90c94c079911"
 val localFfmpegBundlePath = providers.gradleProperty("ffmpegAudioBundlePath")
 val ffmpegCacheDir = File(gradle.gradleUserHomeDir, "caches/ytmusic2-ffmpeg")
 
@@ -96,13 +96,11 @@ dependencies {
     implementation("androidx.constraintlayout:constraintlayout:2.1.4")
     implementation("androidx.media:media:1.7.0")
 
-    // Jetpack Compose (Hybrid UI Control Dock)
     implementation(platform("androidx.compose:compose-bom:2024.10.00"))
     implementation(libs.androidx.compose.ui)
     implementation(libs.androidx.compose.ui.graphics)
     implementation(libs.androidx.compose.material3)
     implementation("androidx.activity:activity-compose:1.9.3")
-    // yt-dlp native untuk Android (engine yang dipakai Seal) + prebuilt FFmpeg audio-only
     implementation("io.github.junkfood02.youtubedl-android:library:$youtubedlVersion")
     ytdlpLibraryAar("io.github.junkfood02.youtubedl-android:library:$youtubedlVersion@aar")
 

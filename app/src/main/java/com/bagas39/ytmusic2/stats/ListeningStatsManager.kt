@@ -2,10 +2,6 @@ package com.bagas39.ytmusic2.stats
 
 import android.content.Context
 
-/**
- * Mengelola persistensi lokal statistik mendengar musik, statistik iklan terblokir,
- * dan pengiriman sinyal Smart Auto-Download dengan thread-safety lintas WebView & OfflinePlayer.
- */
 class ListeningStatsManager(context: Context) {
 
     private val appContext = context.applicationContext

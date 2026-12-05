@@ -12,11 +12,6 @@ import android.webkit.WebView
 import java.lang.ref.WeakReference
 import java.util.Locale
 
-/**
- * Mengelola efek audio real-time (Bass Boost, 5-Band Equalizer, Volume Normalizer,
- * serta preset Speed/Pitch seperti Nightcore dan Slowed) untuk pemutar Offline MediaPlayer
- * maupun WebView YouTube Music via WebAudio API.
- */
 class AudioFxManager(
     private val context: Context,
     private val webView: WebView

@@ -70,10 +70,6 @@ import java.util.Locale
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 
-/**
- * Panel kontrol Audio FX Studio (Normal / Nightcore / Slowed, Bass Boost,
- * Equalizer 5-band, dan Volume Normalizer) untuk pemutar Offline & Online.
- */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun AudioFxStudioSheet(

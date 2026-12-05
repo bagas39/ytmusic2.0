@@ -650,7 +650,6 @@ class YtmWebManager(private val webView: KeepAliveWebView) {
                 }
             } catch (e) {}
 
-            // Injeksi status Mode Hemat Kuota (Data Saver)
             window._ytmDataSaver = $isDataSaverEnabled;
             if ($isDataSaverEnabled) {
                 try {
@@ -671,7 +670,7 @@ class YtmWebManager(private val webView: KeepAliveWebView) {
                 } catch (e) {}
             }
 
-            // Intercept API /youtubei/v1/player to strip adPlacements at network layer (ES5 Promise syntax for API 24 WebView compatibility)
+            // ES5 Promise syntax required for API 24 WebView.
             if (!window._hasPlayerFetchInterceptor && typeof window.fetch === 'function') {
                 window._hasPlayerFetchInterceptor = true;
                 var origFetch = window.fetch;
@@ -713,7 +712,6 @@ class YtmWebManager(private val webView: KeepAliveWebView) {
                 };
             }
 
-            // Strip adPlacements from initial player response if present
             try {
                 if (window.ytInitialPlayerResponse) {
                     if (window.ytInitialPlayerResponse.adPlacements || window.ytInitialPlayerResponse.playerAds || window.ytInitialPlayerResponse.adSlots) {
@@ -750,12 +748,10 @@ class YtmWebManager(private val webView: KeepAliveWebView) {
                 window.addEventListener('pagehide', function(e) { e.stopImmediatePropagation(); }, true);
             } catch (e) {}
 
-            // User Intent Playback Watchdog: status niat putar pengguna
             window._ytmUserIntentPlaying = (typeof window._ytmUserIntentPlaying === 'boolean') ? window._ytmUserIntentPlaying : false;
             window._ytmUnexpectedPauseStart = window._ytmUnexpectedPauseStart || 0;
             window._ytmLastReviveTime = window._ytmLastReviveTime || 0;
 
-            // Tangkap klik langsung user pada tombol play/pause di web UI
             if (!window._ytmUserClickCaptured) {
                 window._ytmUserClickCaptured = true;
                 document.addEventListener('click', function(e) {
@@ -777,7 +773,6 @@ class YtmWebManager(private val webView: KeepAliveWebView) {
                 }, true);
             }
 
-            // Fast skip ad function & RAF loop
             var _fastSkipRaf = null;
             function skipAdsFast() {
                 var player = document.getElementById('movie_player') || document.querySelector('.html5-video-player');
@@ -916,7 +911,6 @@ class YtmWebManager(private val webView: KeepAliveWebView) {
                 window._ytmUserIntentPlaying = true;
                 window._ytmUnexpectedPauseStart = 0;
 
-                // 1. Antrean lagu di ytmusic-player-queue (paling presisi dan instan di mobile web)
                 var queue = document.querySelector('ytmusic-player-queue');
                 if (queue) {
                     var items = Array.from(queue.querySelectorAll('ytmusic-player-queue-item'));
@@ -934,7 +928,6 @@ class YtmWebManager(private val webView: KeepAliveWebView) {
                     }
                 }
 
-                // 2. Tombol native previous di ytmusic-player-controls (full-screen player controls)
                 var fsPrev = document.querySelector('ytmusic-player-controls .previous-button button, ytmusic-player-controls .previous-button');
                 if (fsPrev) {
                     var v = document.querySelector('video');
@@ -948,7 +941,6 @@ class YtmWebManager(private val webView: KeepAliveWebView) {
                     return true;
                 }
 
-                // 3. API player movie_player.previousVideo()
                 var mp = document.getElementById('movie_player');
                 if (mp && typeof mp.previousVideo === 'function') {
                     try {
@@ -960,7 +952,6 @@ class YtmWebManager(private val webView: KeepAliveWebView) {
                     } catch(e) {}
                 }
 
-                // Fallback jika tidak ada lagu sebelumnya (index 0): rewind lagu ke awal
                 var vFallback = document.querySelector('video');
                 if (vFallback) {
                     vFallback.currentTime = 0;
@@ -970,13 +961,11 @@ class YtmWebManager(private val webView: KeepAliveWebView) {
             };
 
             function injectPrevButton() {
-                // Pastikan tidak ada tombol injeksi di full-screen player page (karena di sana tombol Prev native sudah ada)
                 var strays = document.querySelectorAll('ytmusic-player-page .ytm-custom-prev-btn, ytmusic-player-controls .ytm-custom-prev-btn, #top-player-bar .ytm-custom-prev-btn');
                 for (var s = 0; s < strays.length; s++) {
                     strays[s].remove();
                 }
 
-                // Injeksi HANYA pada mini-player bar mobile web yang belum memiliki tombol Previous
                 var playPauseBtns = Array.from(document.querySelectorAll('#right-controls-mweb #play-pause-button-mweb'));
                 for (var i = 0; i < playPauseBtns.length; i++) {
                     var pp = playPauseBtns[i];
@@ -1073,18 +1062,15 @@ class YtmWebManager(private val webView: KeepAliveWebView) {
                 var v = document.querySelector('video');
                 var mp = document.getElementById('movie_player') || document.querySelector('.html5-video-player');
 
-                // 1. Bersihkan popup dialog yang memblokir pemutaran
                 checkYouThere();
                 dismissPromos();
 
-                // 2. Bangunkan Web AudioContext jika tersuspensi
                 try {
                     if (window._ytmAudioCtx && window._ytmAudioCtx.state === 'suspended') {
                         window._ytmAudioCtx.resume();
                     }
                 } catch (e) {}
 
-                // 3. Fallback 1: HTML5 video play()
                 if (v && v.paused) {
                     try {
                         var p = v.play();
@@ -1099,7 +1085,6 @@ class YtmWebManager(private val webView: KeepAliveWebView) {
                     } catch (e) {}
                 }
 
-                // 4. Fallback 2: YouTube player API
                 if (mp && typeof mp.playVideo === 'function') {
                     try {
                         if (typeof mp.getPlayerState === 'function' && mp.getPlayerState() !== 1) {
@@ -1108,7 +1093,6 @@ class YtmWebManager(private val webView: KeepAliveWebView) {
                     } catch (e) {}
                 }
 
-                // 5. Fallback 3: Retri bertahap di 200ms jika masih jeda
                 setTimeout(function() {
                     if (!window._ytmUserIntentPlaying) return;
                     var v2 = document.querySelector('video');
@@ -1127,7 +1111,6 @@ class YtmWebManager(private val webView: KeepAliveWebView) {
                     }
                 }, 200);
 
-                // 6. Fallback 4: Retri bertahap di 600ms
                 setTimeout(function() {
                     if (!window._ytmUserIntentPlaying) return;
                     var v3 = document.querySelector('video');
@@ -1193,7 +1176,6 @@ class YtmWebManager(private val webView: KeepAliveWebView) {
             setupVideoHooks(document.querySelector('video'));
             injectPrevButton();
 
-            // MutationObserver untuk deteksi kelas ad-showing, tombol Prev, dan elemen dialog secara instant (0ms)
             if (!window._ytmAdObserver) {
                 var obsTarget = document.body || document.documentElement;
                 if (obsTarget) {
@@ -1226,7 +1208,6 @@ class YtmWebManager(private val webView: KeepAliveWebView) {
                 checkYouThere();
                 dismissPromos();
 
-                // Autonomous Watchdog: Jika user berniat memutar lagu tapi video paused
                 if (window._ytmUserIntentPlaying && v && v.paused) {
                     var nowPause = Date.now();
                     if (!window._ytmUnexpectedPauseStart) {
@@ -1241,7 +1222,6 @@ class YtmWebManager(private val webView: KeepAliveWebView) {
                     window._ytmUnexpectedPauseStart = 0;
                 }
 
-                // Laporkan metadata dan status pemutaran lagu ke MediaSession Android
                 try {
                     var sTitle = '';
                     var sArtist = '';
@@ -1312,7 +1292,6 @@ class YtmWebManager(private val webView: KeepAliveWebView) {
                     var isSeekJump = Math.abs(posMs - expectedPosMs) > 3500;
                     var isDurChanged = Math.abs(durMs - (window._lastReportedDur || 0)) > 1500;
 
-                    // Laporkan posisi detik lagu secara berkala (250ms) untuk sinkronisasi lirik berjalan
                     var lastProgressTime = window._lastProgressReportTime || 0;
                     if ((isPlay && (nowMs - lastProgressTime >= 250)) || isSeekJump) {
                         window._lastProgressReportTime = nowMs;

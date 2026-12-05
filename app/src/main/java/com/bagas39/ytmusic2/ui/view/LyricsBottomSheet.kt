@@ -92,10 +92,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
-/**
- * State tampilan panel lirik karaoke yang mencerminkan kondisi sebenarnya:
- * belum ada lagu diputar, sedang memuat, lirik siap ditampilkan, atau tidak ditemukan.
- */
 sealed interface LyricsUiState {
     data object Idle : LyricsUiState
 
@@ -134,11 +130,6 @@ private object LyricsPalette {
     val FocusRing = YtmPalette.FocusRing
 }
 
-/**
- * Panel Bottom Sheet Lirik Karaoke real-time untuk mode pemutaran Online maupun Offline.
- * Mendukung sorotan baris aktif, auto-scroll dengan jeda otomatis saat pengguna menggulir manual,
- * tap-to-seek pada setiap baris bertimestamp, pencarian manual kata kunci, dan navigasi keyboard/TV.
- */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun KaraokeLyricsBottomSheet(
@@ -1068,9 +1059,6 @@ private fun LyricsPlaybackFooter(
     }
 }
 
-/**
- * Tombol aksi sekunder di dalam panel lirik dengan cincin fokus D-Pad yang jelas untuk Android TV.
- */
 @Composable
 private fun LyricsFocusOutlinedButton(
     text: String,
