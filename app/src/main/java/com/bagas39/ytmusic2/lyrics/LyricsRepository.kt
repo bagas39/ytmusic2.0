@@ -23,7 +23,7 @@ object LyricsRepository {
     private const val KUGOU_SEARCH_URL = "https://lyrics.kugou.com/search"
     private const val KUGOU_DOWNLOAD_URL = "https://lyrics.kugou.com/download"
     private const val LYRICS_OVH_BASE_URL = "https://api.lyrics.ovh/v1"
-    private const val USER_AGENT = "ytmusic2.0/1.3.1 (https://github.com/bagas39/ytmusic2.0)"
+    private const val USER_AGENT = "ytmusic2.0/1.3.2 (https://github.com/bagas39/ytmusic2.0)"
     private const val BROWSER_USER_AGENT =
         "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36"
     private const val CONNECT_TIMEOUT_MS = 8000
