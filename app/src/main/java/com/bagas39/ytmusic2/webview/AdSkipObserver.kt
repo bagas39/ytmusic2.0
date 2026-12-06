@@ -44,11 +44,17 @@ class AdSkipObserver(private val webView: WebView) {
                     }
                     if (node.approxDurationMs) {
                         var ms = parseInt(node.approxDurationMs, 10);
-                        if (ms > 0) return Math.max(1, Math.round(ms / 1000));
+                        if (ms > 0) {
+                            var sec = Math.max(1, Math.round(ms / 1000));
+                            if (sec > 0 && sec < 600) return sec;
+                        }
                     }
                     if (node.adDurationMs) {
                         var ams = parseInt(node.adDurationMs, 10);
-                        if (ams > 0) return Math.max(1, Math.round(ams / 1000));
+                        if (ams > 0) {
+                            var asec = Math.max(1, Math.round(ams / 1000));
+                            if (asec > 0 && asec < 600) return asec;
+                        }
                     }
                     if (typeof node.playerVars === 'string') {
                         var m = node.playerVars.match(/length_seconds=(\d+)/);
@@ -80,22 +86,38 @@ class AdSkipObserver(private val webView: WebView) {
 
                     var adDurations = [];
                     var seenIds = {};
-                    var hasExplicitAdBreak = false;
 
-                    function walk(obj, depth) {
+                    function extractNestedVideoId(adNode) {
+                        if (!adNode || typeof adNode !== 'object') return '';
+                        if (adNode.externalVideoId) return adNode.externalVideoId;
+                        if (adNode.adVideoId) return adNode.adVideoId;
+                        if (adNode.videoId) return adNode.videoId;
+                        if (adNode.videoDetails && adNode.videoDetails.videoId) {
+                            return adNode.videoDetails.videoId;
+                        }
+                        if (adNode.playerResponse) {
+                            try {
+                                var pr = (typeof adNode.playerResponse === 'string')
+                                    ? JSON.parse(adNode.playerResponse)
+                                    : adNode.playerResponse;
+                                if (pr && pr.videoDetails && pr.videoDetails.videoId) {
+                                    return pr.videoDetails.videoId;
+                                }
+                            } catch (e) {}
+                        }
+                        return '';
+                    }
+
+                    function walk(obj, depth, path) {
                         if (!obj || typeof obj !== 'object' || depth > 14) return;
                         if (Array.isArray(obj)) {
-                            for (var i = 0; i < obj.length; i++) walk(obj[i], depth + 1);
+                            for (var i = 0; i < obj.length; i++) walk(obj[i], depth + 1, path + '[' + i + ']');
                             return;
                         }
 
-                        if (obj.adBreakServiceRenderer) {
-                            hasExplicitAdBreak = true;
-                        }
-
-                        var adNode = obj.instreamVideoAdRenderer || obj.playerLegacyDesktopWatchAdsRenderer;
+                        var adNode = obj.instreamVideoAdRenderer;
                         if (adNode && typeof adNode === 'object') {
-                            var adKey = adNode.externalVideoId || adNode.adVideoId || ('ad_' + adDurations.length);
+                            var adKey = extractNestedVideoId(adNode) || extractNestedVideoId(obj) || ('path:' + path);
                             if (!seenIds[adKey]) {
                                 seenIds[adKey] = true;
                                 var dur = extractDuration(adNode) || extractDuration(obj) || 15;
@@ -105,14 +127,14 @@ class AdSkipObserver(private val webView: WebView) {
                         }
 
                         for (var k in obj) {
-                            if (k === 'clientForecastingAdRenderer') continue;
+                            if (k === 'clientForecastingAdRenderer' || k === 'adBreakServiceRenderer') continue;
                             if (Object.prototype.hasOwnProperty.call(obj, k)) {
-                                walk(obj[k], depth + 1);
+                                walk(obj[k], depth + 1, path + '.' + k);
                             }
                         }
                     }
 
-                    walk({ p: item.p, s: item.s, a: item.a }, 0);
+                    walk({ p: item.p, s: item.s, a: item.a }, 0, 'root');
 
                     if (adDurations.length > 0) {
                         var sumSec = 0;
@@ -120,12 +142,6 @@ class AdSkipObserver(private val webView: WebView) {
                         return { count: adDurations.length, seconds: sumSec };
                     }
 
-                    if ((Array.isArray(item.p) && item.p.length > 0) || hasExplicitAdBreak) {
-                        var fbCount = (Array.isArray(item.p) && item.p.length > 0) ? item.p.length : 1;
-                        return { count: fbCount, seconds: fbCount * 15 };
-                    }
-
-                    // Jika hanya berisi clientForecastingAdRenderer kosong, abaikan (0 iklan)
                     return { count: 0, seconds: 0 };
                 }
 
