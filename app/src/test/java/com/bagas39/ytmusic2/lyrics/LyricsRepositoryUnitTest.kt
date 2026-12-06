@@ -1,10 +1,19 @@
 package com.bagas39.ytmusic2.lyrics
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.File
 
 class LyricsRepositoryUnitTest {
+
+    @get:Rule
+    val tempFolder = TemporaryFolder()
 
     @Test
     fun sanitizeTitleAndArtistHandlesEnDashAndVerticalVideo() {
@@ -105,5 +114,265 @@ class LyricsRepositoryUnitTest {
         )
 
         assertTrue(LyricsMatcher.scoreSyncedLineCadence(clean) > LyricsMatcher.scoreSyncedLineCadence(erratic))
+    }
+
+    @Test
+    fun sanitizeTitleAndArtistSplitsFeatInArtistBeforeStrippingAndCleansParenFeat() {
+        val (title1, artist1) = LyricsMatcher.sanitizeTitleAndArtist(
+            rawTitle = "Daft Punk feat. Pharrell Williams - Get Lucky",
+            rawArtist = ""
+        )
+        assertEquals("Get Lucky", title1)
+        assertEquals("Daft Punk", artist1)
+
+        val (title2, artist2) = LyricsMatcher.sanitizeTitleAndArtist(
+            rawTitle = "Calvin Harris (ft. Frank Ocean) - Slide (feat. Migos) [ft. Offset]",
+            rawArtist = ""
+        )
+        assertEquals("Slide", title2)
+        assertEquals("Calvin Harris", artist2)
+
+        val (title3, artist3) = LyricsMatcher.sanitizeTitleAndArtist(
+            rawTitle = "Get Lucky (feat. Pharrell Williams)",
+            rawArtist = "Daft Punk [ft. Nile Rodgers]"
+        )
+        assertEquals("Get Lucky", title3)
+        assertEquals("Daft Punk", artist3)
+    }
+
+    @Test
+    fun sanitizeTitleAndArtistStripsYtmBylineBullets() {
+        val (title1, artist1) = LyricsMatcher.sanitizeTitleAndArtist(
+            rawTitle = "Midnight City",
+            rawArtist = "M83 • Hurry Up, We're Dreaming • 2011"
+        )
+        assertEquals("Midnight City", title1)
+        assertEquals("M83", artist1)
+
+        val (title2, artist2) = LyricsMatcher.sanitizeTitleAndArtist(
+            rawTitle = "Some Single",
+            rawArtist = "Artist Name · Single"
+        )
+        assertEquals("Some Single", title2)
+        assertEquals("Artist Name", artist2)
+    }
+
+    @Test
+    fun titlesMatchRejectsShortSubstringCollisionsButAllowsExactAndWordBoundary() {
+        assertFalse(LyricsMatcher.titlesMatch("go", "gold"))
+        assertFalse(LyricsMatcher.titlesMatch("gold", "go"))
+        assertFalse(LyricsMatcher.titlesMatch("a", "amazing"))
+        assertFalse(LyricsMatcher.titlesMatch("sun", "sunflower"))
+
+        assertTrue(LyricsMatcher.titlesMatch("go", "go"))
+        assertTrue(LyricsMatcher.titlesMatch("go", "let it go"))
+        assertTrue(LyricsMatcher.titlesMatch("gold", "gold rush"))
+    }
+
+    @Test
+    fun lrclibCandidateScoringRejectsUnrelatedTitleAndLowScoreMismatchedArtist() {
+        val normTargetTitle = LyricsMatcher.normalizeForMatch("Get Lucky")
+        val normTargetArtist = LyricsMatcher.normalizeForMatch("Daft Punk")
+
+        val unrelatedTitle = LyricsMatcher.normalizeForMatch("Completely Different Song")
+        val unrelatedScore = LyricsMatcher.scoreCandidateMetadata(
+            normTrack = unrelatedTitle,
+            normArtist = normTargetArtist,
+            candidateDurationSec = 248.0,
+            normTargetTitle = normTargetTitle,
+            normTargetArtist = normTargetArtist,
+            targetDurationSec = 248.0
+        )
+        assertFalse(
+            LyricsMatcher.shouldAcceptLrclibCandidate(
+                normTrack = unrelatedTitle,
+                normTargetTitle = normTargetTitle,
+                score = unrelatedScore,
+                minScore = 20
+            )
+        )
+
+        val wrongArtist = LyricsMatcher.normalizeForMatch("Other Cover Band")
+        val mismatchedArtistScore = LyricsMatcher.scoreCandidateMetadata(
+            normTrack = normTargetTitle,
+            normArtist = wrongArtist,
+            candidateDurationSec = 270.0,
+            normTargetTitle = normTargetTitle,
+            normTargetArtist = normTargetArtist,
+            targetDurationSec = 248.0
+        )
+        assertTrue(mismatchedArtistScore < 55)
+        assertFalse(
+            LyricsMatcher.shouldAcceptLrclibCandidate(
+                normTrack = normTargetTitle,
+                normTargetTitle = normTargetTitle,
+                score = mismatchedArtistScore,
+                minScore = 55
+            )
+        )
+
+        val exactScore = LyricsMatcher.scoreCandidateMetadata(
+            normTrack = normTargetTitle,
+            normArtist = normTargetArtist,
+            candidateDurationSec = 248.0,
+            normTargetTitle = normTargetTitle,
+            normTargetArtist = normTargetArtist,
+            targetDurationSec = 248.0
+        )
+        assertTrue(
+            LyricsMatcher.shouldAcceptLrclibCandidate(
+                normTrack = normTargetTitle,
+                normTargetTitle = normTargetTitle,
+                score = exactScore,
+                minScore = 20
+            )
+        )
+    }
+
+    @Test
+    fun localLyricsIsolationDeleteAndMemoryCacheEvictionRespectArtist() {
+        val lyricsDir = tempFolder.newFolder("lyrics")
+        val downloadDir = tempFolder.newFolder("downloads")
+
+        val artistALrc = File(lyricsDir, "Artist A - Same Title.lrc").apply {
+            writeText("[00:01.00]Artist A line")
+        }
+        val artistBLrc = File(lyricsDir, "Artist B - Same Title.lrc").apply {
+            writeText("[00:01.00]Artist B line")
+        }
+        val artistlessLrc = File(lyricsDir, "Same Title.lrc").apply {
+            writeText("[00:01.00]Artistless line")
+        }
+        val artistBAudio = File(downloadDir, "Artist B - Same Title.mp3").apply {
+            writeText("dummy")
+        }
+        val artistCAudio = File(downloadDir, "Artist C - Same Title.mp3").apply {
+            writeText("dummy")
+        }
+
+        assertTrue(LyricsRepository.hasLocalLyricsFiles(artistBAudio, lyricsDir))
+        assertFalse(LyricsRepository.hasLocalLyricsFiles(artistCAudio, lyricsDir))
+
+        val artistBKey = LyricsMatcher.buildCacheKey("Same Title", "Artist B", 180_000L)
+        val unrelatedKey = LyricsMatcher.buildCacheKey("Other Track", "Artist A", 200_000L)
+        val dummyResult = LyricsResult("Same Title", "Artist B", true, listOf(LyricLine(1000L, "Artist B line")), "")
+        LyricsRepository.putCachedLyrics(artistBKey, dummyResult)
+        LyricsRepository.putCachedLyrics(unrelatedKey, dummyResult.copy(title = "Other Track", artist = "Artist A"))
+
+        try {
+            assertTrue(LyricsRepository.deleteLocalLyricsFiles(artistBAudio, lyricsDir))
+            assertFalse(artistBLrc.exists())
+            assertTrue(artistALrc.exists())
+            assertTrue(artistlessLrc.exists())
+            assertFalse(LyricsRepository.hasLocalLyricsFiles(artistBAudio, lyricsDir))
+
+            val keysAfterDelete = LyricsRepository.memoryCacheKeysSnapshot()
+            assertFalse(keysAfterDelete.contains(artistBKey))
+            assertTrue(keysAfterDelete.contains(unrelatedKey))
+
+            LyricsRepository.putCachedLyrics(artistBKey, dummyResult)
+            LyricsRepository.evictMemoryCacheForTrack("Same Title", "Artist B")
+            val keysAfterExplicitEvict = LyricsRepository.memoryCacheKeysSnapshot()
+            assertFalse(keysAfterExplicitEvict.contains(artistBKey))
+            assertTrue(keysAfterExplicitEvict.contains(unrelatedKey))
+
+            val onlineMismatch = LyricsRepository.findLocalLrcFileInDirs(
+                title = "Same Title",
+                artist = "Artist B",
+                offlineFile = null,
+                lyricsDir = lyricsDir,
+                downloadDir = downloadDir
+            )
+            assertNull(onlineMismatch)
+
+            val onlineBlankArtist = LyricsRepository.findLocalLrcFileInDirs(
+                title = "Same Title",
+                artist = "",
+                offlineFile = null,
+                lyricsDir = lyricsDir,
+                downloadDir = downloadDir
+            )
+            assertNull(onlineBlankArtist)
+
+            val onlineExactArtist = LyricsRepository.findLocalLrcFileInDirs(
+                title = "Same Title",
+                artist = "Artist A",
+                offlineFile = null,
+                lyricsDir = lyricsDir,
+                downloadDir = downloadDir
+            )
+            assertNotNull(onlineExactArtist)
+            assertEquals(artistALrc.absolutePath, onlineExactArtist?.absolutePath)
+        } finally {
+            LyricsRepository.evictMemoryCacheForTrack("Same Title", "Artist B")
+            LyricsRepository.evictMemoryCacheForTrack("Other Track", "Artist A")
+        }
+    }
+
+    @Test
+    fun isNeteaseWordTimingMarkupRejectsRawWordTimingStrings() {
+        assertTrue(LyricsRepository.isNeteaseWordTimingMarkup("[123,456]word(0,100)timing"))
+        assertTrue(LyricsRepository.isNeteaseWordTimingMarkup("[ti:Title]\n[1000,250]hello"))
+        assertFalse(LyricsRepository.isNeteaseWordTimingMarkup("[00:12.34]Standard synced line"))
+        assertFalse(LyricsRepository.isNeteaseWordTimingMarkup("Plain lyric line without brackets"))
+    }
+
+    @Test
+    fun sanitizedTitleAndArtistMatchesLocalLrcFileWhenOnline() {
+        val lyricsDir = tempFolder.newFolder("lyrics_online_sanitized")
+        val downloadDir = tempFolder.newFolder("downloads_online_sanitized")
+        val expectedLrc = File(lyricsDir, "Daft Punk - Get Lucky.lrc").apply {
+            writeText("[00:10.00]Like the legend of the phoenix")
+        }
+
+        val (cleanTitle, cleanArtist) = LyricsMatcher.sanitizeTitleAndArtist(
+            rawTitle = "Daft Punk - Get Lucky (Official Video)",
+            rawArtist = ""
+        )
+        assertEquals("Get Lucky", cleanTitle)
+        assertEquals("Daft Punk", cleanArtist)
+
+        val found = LyricsRepository.findLocalLrcFileInDirs(
+            title = cleanTitle,
+            artist = cleanArtist,
+            offlineFile = null,
+            lyricsDir = lyricsDir,
+            downloadDir = downloadDir
+        )
+        assertNotNull(found)
+        assertEquals(expectedLrc.absolutePath, found?.absolutePath)
+    }
+
+    @Test
+    fun saveLrcToFileReturnsFalseWhenTargetIsDirectory() {
+        val dirTarget = tempFolder.newFolder("existing_dir_target")
+        assertFalse(LyricsRepository.saveLrcToFile("[00:01.00]Test line", dirTarget))
+        assertTrue(dirTarget.isDirectory)
+    }
+
+    @Test
+    fun looseTitleWithWrongArtistDurationMatchIsRejectedAtMinScore70() {
+        val normTrack = LyricsMatcher.normalizeForMatch("Homestay")
+        val normArtist = LyricsMatcher.normalizeForMatch("Random Indie Band")
+        val normTargetTitle = LyricsMatcher.normalizeForMatch("Stay")
+        val normTargetArtist = LyricsMatcher.normalizeForMatch("The Kid LAROI")
+
+        val score = LyricsMatcher.scoreCandidateMetadata(
+            normTrack = normTrack,
+            normArtist = normArtist,
+            candidateDurationSec = 141.0,
+            normTargetTitle = normTargetTitle,
+            normTargetArtist = normTargetArtist,
+            targetDurationSec = 141.0
+        )
+        assertEquals(65, score)
+        assertFalse(
+            LyricsMatcher.shouldAcceptLrclibCandidate(
+                normTrack = normTrack,
+                normTargetTitle = normTargetTitle,
+                score = score,
+                minScore = 70
+            )
+        )
     }
 }

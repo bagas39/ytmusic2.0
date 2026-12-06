@@ -8,6 +8,10 @@ internal object LyricsMatcher {
         """[({\[]\s*(?:official\s*(?:music\s*)?video|vertical\s*(?:music\s*)?video|official\s*visualizer|official\s*audio|lyric\s*video|lyrics?|visualizer|music\s*video|mv|hd|hq|4k|remastered(?:\s*\d{4})?|audio|video|explicit|live(?:\s+at[^)\]}]+)?)\s*[)}\]]""",
         RegexOption.IGNORE_CASE
     )
+    private val FEAT_PARENS_REGEX = Regex(
+        """[({\[]\s*(?:(?:ft|feat)(?:\.|\s+)|(?:featuring|with)\s+)[^)\]}]*[)}\]]""",
+        RegexOption.IGNORE_CASE
+    )
     private val FEAT_REGEX = Regex("""\s+(?:ft\.?|feat\.?|featuring)\s+.*$""", RegexOption.IGNORE_CASE)
     private val ARTIST_NOISE_REGEX = Regex("""\s*(?:-|•)?\s*(?:Topic|VEVO|Official)\s*$""", RegexOption.IGNORE_CASE)
     private val ARTIST_TITLE_SPLIT_REGEX = Regex("""\s+[-–—]\s+""")
@@ -19,6 +23,8 @@ internal object LyricsMatcher {
     fun sanitizeTitleAndArtist(rawTitle: String, rawArtist: String): Pair<String, String> {
         var title = rawTitle.trim()
         var artist = rawArtist
+            .substringBefore('•')
+            .substringBefore('·')
             .replace(ARTIST_NOISE_REGEX, "")
             .trim()
 
@@ -31,15 +37,26 @@ internal object LyricsMatcher {
         }
 
         title = NOISE_PARENS_REGEX.replace(title, " ")
-        title = FEAT_REGEX.replace(title, "")
         title = MULTISPACE_REGEX.replace(title, " ").trim()
 
+        // Split "Artist - Title" before stripping feat. credits so "Artist feat. Guest - Title" keeps the title.
         if (artist.isBlank()) {
             val parts = ARTIST_TITLE_SPLIT_REGEX.split(title, limit = 2)
             if (parts.size == 2 && parts[0].isNotBlank() && parts[1].isNotBlank()) {
-                artist = ARTIST_NOISE_REGEX.replace(parts[0], "").trim()
+                artist = parts[0].trim()
                 title = parts[1].trim()
             }
+        }
+
+        title = FEAT_PARENS_REGEX.replace(title, " ")
+        title = FEAT_REGEX.replace(title, "")
+        title = MULTISPACE_REGEX.replace(title, " ").trim()
+
+        if (artist.isNotEmpty()) {
+            artist = FEAT_PARENS_REGEX.replace(artist, " ")
+            artist = FEAT_REGEX.replace(artist, "")
+            artist = ARTIST_NOISE_REGEX.replace(artist, "")
+            artist = MULTISPACE_REGEX.replace(artist, " ").trim()
         }
 
         return title to artist
@@ -59,7 +76,7 @@ internal object LyricsMatcher {
     }
 
     fun extractDurationTagMs(rawLrc: String): Long {
-        val match = DURATION_TAG_REGEX.find(rawLrc) ?: return 0L
+        val match = DURATION_TAG_REGEX.find(rawLrc.trimStart('\uFEFF')) ?: return 0L
         return match.groupValues[1].toLongOrNull()?.takeIf { it > 0L } ?: 0L
     }
 
@@ -74,7 +91,7 @@ internal object LyricsMatcher {
     }
 
     fun stripDurationTag(rawLrc: String): String {
-        return rawLrc.lineSequence()
+        return rawLrc.trimStart('\uFEFF').lineSequence()
             .filterNot { DURATION_TAG_REGEX.matches(it.trim()) }
             .joinToString("\n")
             .trim()
@@ -82,9 +99,23 @@ internal object LyricsMatcher {
 
     fun titlesMatch(normTrack: String, normTargetTitle: String): Boolean {
         if (normTrack.isEmpty() || normTargetTitle.isEmpty()) return false
-        return normTrack == normTargetTitle ||
-            normTrack.contains(normTargetTitle) ||
-            normTargetTitle.contains(normTrack)
+        if (normTrack == normTargetTitle) return true
+
+        val shorter = if (normTrack.length <= normTargetTitle.length) normTrack else normTargetTitle
+        val longer = if (normTrack.length <= normTargetTitle.length) normTargetTitle else normTrack
+        if (shorter.length >= 4) {
+            return longer.contains(shorter)
+        }
+        return Regex("""(?:^|\s)${Regex.escape(shorter)}(?:\s|$)""").containsMatchIn(longer)
+    }
+
+    fun shouldAcceptLrclibCandidate(
+        normTrack: String,
+        normTargetTitle: String,
+        score: Int,
+        minScore: Int = 55
+    ): Boolean {
+        return titlesMatch(normTrack, normTargetTitle) && score >= minScore
     }
 
     fun scoreCandidateMetadata(
@@ -99,7 +130,7 @@ internal object LyricsMatcher {
         if (normTargetTitle.isNotEmpty() && normTrack.isNotEmpty()) {
             when {
                 normTrack == normTargetTitle -> score += 40
-                normTrack.contains(normTargetTitle) || normTargetTitle.contains(normTrack) -> score += 20
+                titlesMatch(normTrack, normTargetTitle) -> score += 20
             }
         }
         if (normTargetArtist.isNotEmpty() && normArtist.isNotEmpty()) {

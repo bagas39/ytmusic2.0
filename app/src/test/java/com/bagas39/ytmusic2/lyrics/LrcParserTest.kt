@@ -30,16 +30,63 @@ class LrcParserTest {
 
     @Test
     fun parseAppliesOffsetTagSafely() {
-        val raw = """
-            [offset:-1000]
+        val positiveOffsetLrc = """
+            [offset:+1000]
             [00:00.50]Clamped zero
-            [00:05.00]Shifted back
+            [00:05.00]Shifted earlier
         """.trimIndent()
 
-        val lines = LrcParser.parse(raw)
-        assertEquals(2, lines.size)
-        assertEquals(0L, lines[0].timeMs)
-        assertEquals(4000L, lines[1].timeMs)
+        val earlierLines = LrcParser.parse(positiveOffsetLrc)
+        assertEquals(2, earlierLines.size)
+        assertEquals(0L, earlierLines[0].timeMs)
+        assertEquals("Clamped zero", earlierLines[0].text)
+        assertEquals(4000L, earlierLines[1].timeMs)
+        assertEquals("Shifted earlier", earlierLines[1].text)
+
+        val negativeOffsetLrc = """
+            [offset:-1000]
+            [00:00.50]Delayed start
+            [00:05.00]Delayed line
+        """.trimIndent()
+
+        val delayedLines = LrcParser.parse(negativeOffsetLrc)
+        assertEquals(2, delayedLines.size)
+        assertEquals(1500L, delayedLines[0].timeMs)
+        assertEquals("Delayed start", delayedLines[0].text)
+        assertEquals(6000L, delayedLines[1].timeMs)
+        assertEquals("Delayed line", delayedLines[1].text)
+    }
+
+    @Test
+    fun parseAppliesBottomPlacedOffsetAndStripsUtf8BomWithWhitespace() {
+        val bottomPositiveOffset = "\uFEFF" + """
+            [ti:BOM Song]
+            [00:02.00]First line
+            [00:10.00]Second line
+            [offset: 500 ]
+        """.trimIndent()
+
+        val shiftedEarlier = LrcParser.parse(bottomPositiveOffset)
+        assertEquals(2, shiftedEarlier.size)
+        assertEquals(1500L, shiftedEarlier[0].timeMs)
+        assertEquals("First line", shiftedEarlier[0].text)
+        assertEquals(9500L, shiftedEarlier[1].timeMs)
+        assertEquals("Second line", shiftedEarlier[1].text)
+
+        val bottomNegativeOffset = "\uFEFF" + """
+            [00:02.00]First line
+            [offset: -500]
+        """.trimIndent()
+
+        val delayed = LrcParser.parse(bottomNegativeOffset)
+        assertEquals(1, delayed.size)
+        assertEquals(2500L, delayed[0].timeMs)
+        assertEquals("First line", delayed[0].text)
+
+        val plainWithBom = "\uFEFF[ti:Plain]\nFirst plain line"
+        val plainLines = LrcParser.parsePlain(plainWithBom)
+        assertEquals(1, plainLines.size)
+        assertEquals("First plain line", plainLines[0].text)
     }
 
     @Test

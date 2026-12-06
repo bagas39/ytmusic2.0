@@ -3,16 +3,20 @@ package com.bagas39.ytmusic2.lyrics
 object LrcParser {
 
     private val TIME_TAG_REGEX = Regex("""\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?]""")
-    private val OFFSET_TAG_REGEX = Regex("""^\[offset:([+-]?\d+)]$""", RegexOption.IGNORE_CASE)
+    private val OFFSET_TAG_REGEX = Regex("""^\[offset:\s*([+-]?\d+)\s*]$""", RegexOption.IGNORE_CASE)
     private val METADATA_TAG_REGEX = Regex("""^\[[a-zA-Z]+:.*]$""")
 
+    private data class RawLyricEntry(val rawMs: Long, val text: String)
+
     fun parse(rawLrc: String): List<LyricLine> {
-        if (rawLrc.isBlank()) return emptyList()
+        val sanitized = rawLrc.trimStart('\uFEFF')
+        if (sanitized.isBlank()) return emptyList()
 
         var offsetMs = 0L
-        val parsed = mutableListOf<LyricLine>()
+        val rawEntries = mutableListOf<RawLyricEntry>()
 
-        rawLrc.lineSequence().forEach { rawLine ->
+        // Pass 1 collects timed lines and resolves [offset:...] anywhere in the file (including bottom tags).
+        sanitized.lineSequence().forEach { rawLine ->
             val line = rawLine.trim()
             if (line.isEmpty()) return@forEach
 
@@ -40,17 +44,26 @@ object LrcParser {
                     2 -> (fractionRaw.toLongOrNull() ?: 0L) * 10L
                     else -> fractionRaw.take(3).toLongOrNull() ?: 0L
                 }
-                val totalMs = ((minutes * 60L + seconds) * 1000L + millis + offsetMs).coerceAtLeast(0L)
-                parsed.add(LyricLine(timeMs = totalMs, text = lyricText))
+                val rawMs = (minutes * 60L + seconds) * 1000L + millis
+                rawEntries.add(RawLyricEntry(rawMs = rawMs, text = lyricText))
             }
         }
 
-        return parsed.sortedBy { it.timeMs }
+        // Standard LRC offset: +offset shifts lyrics earlier, -offset delays them.
+        return rawEntries
+            .map { entry ->
+                LyricLine(
+                    timeMs = (entry.rawMs - offsetMs).coerceAtLeast(0L),
+                    text = entry.text
+                )
+            }
+            .sortedBy { it.timeMs }
     }
 
     fun parsePlain(rawText: String): List<LyricLine> {
-        if (rawText.isBlank()) return emptyList()
-        return rawText.lineSequence()
+        val sanitized = rawText.trimStart('\uFEFF')
+        if (sanitized.isBlank()) return emptyList()
+        return sanitized.lineSequence()
             .map { it.trim() }
             .filter { it.isNotEmpty() && !METADATA_TAG_REGEX.matches(it) }
             .map { LyricLine(timeMs = -1L, text = it) }
