@@ -2,7 +2,6 @@ package com.bagas39.ytmusic2.webview
 
 import android.webkit.WebView
 import com.bagas39.ytmusic2.player.AudioQuality
-import org.json.JSONObject
 
 class StreamMediaOptimizer(private val webView: WebView) {
 
@@ -20,9 +19,9 @@ class StreamMediaOptimizer(private val webView: WebView) {
         applyOptimizerState()
     }
 
-    fun setAudioQuality(quality: AudioQuality) {
+    fun setAudioQuality(quality: AudioQuality, applyImmediately: Boolean = false) {
         audioQuality = quality
-        applyOptimizerState()
+        applyOptimizerState(reloadCurrentStream = applyImmediately)
     }
 
     fun setWindowFocused(focused: Boolean) {
@@ -49,13 +48,32 @@ class StreamMediaOptimizer(private val webView: WebView) {
         applyOptimizerState()
     }
 
-    private fun applyOptimizerState() {
-        val quotedQualityName = JSONObject.quote(audioQuality.name)
-        val quotedQualityDisplay = JSONObject.quote(audioQuality.displayName.uppercase())
-        val enabledLiteral = if (isDataSaverEnabled) "true" else "false"
-        val focusedLiteral = if (isWindowFocused) "true" else "false"
+    private fun applyOptimizerState(reloadCurrentStream: Boolean = false) {
+        webView.evaluateJavascript(
+            buildOptimizerScript(
+                isDataSaverEnabled = isDataSaverEnabled,
+                isWindowFocused = isWindowFocused,
+                audioQuality = audioQuality,
+                reloadCurrentStream = reloadCurrentStream
+            ),
+            null
+        )
+    }
 
-        val script = """
+    companion object {
+        internal fun buildOptimizerScript(
+            isDataSaverEnabled: Boolean,
+            isWindowFocused: Boolean,
+            audioQuality: AudioQuality,
+            reloadCurrentStream: Boolean = false
+        ): String {
+            val quotedQualityName = quoteJsString(audioQuality.name)
+            val quotedQualityDisplay = quoteJsString(audioQuality.displayName.uppercase())
+            val enabledLiteral = if (isDataSaverEnabled) "true" else "false"
+            val focusedLiteral = if (isWindowFocused) "true" else "false"
+            val reloadLiteral = if (reloadCurrentStream) "true" else "false"
+
+            return """
             (function() {
                 window._ytmDataSaver = $enabledLiteral;
                 window._ytmWindowFocused = $focusedLiteral;
@@ -82,7 +100,10 @@ class StreamMediaOptimizer(private val webView: WebView) {
                             '}' +
                             '#ytm-visualizer-overlay {' +
                             '  position: absolute;' +
-                            '  inset: 0;' +
+                            '  top: 0;' +
+                            '  right: 0;' +
+                            '  bottom: 0;' +
+                            '  left: 0;' +
                             '  width: 100%;' +
                             '  height: 100%;' +
                             '  display: none;' +
@@ -95,7 +116,7 @@ class StreamMediaOptimizer(private val webView: WebView) {
                             '  user-select: none;' +
                             '  box-sizing: border-box;' +
                             '}' +
-                            'ytmusic-app-layout:not([player-page-open]) #ytm-visualizer-overlay,' +
+                            'ytmusic-app-layout:not([player-page-open]):not([player-ui-state="PLAYER_PAGE_OPEN"]) #ytm-visualizer-overlay,' +
                             'ytmusic-app-layout[player-ui-state="INACTIVE"] #ytm-visualizer-overlay,' +
                             'ytmusic-player-page:not([player-page-open]) #ytm-visualizer-overlay {' +
                             '  display: none !important;' +
@@ -110,12 +131,12 @@ class StreamMediaOptimizer(private val webView: WebView) {
                             '  display: flex;' +
                             '  align-items: center;' +
                             '  justify-content: center;' +
-                            '  gap: 5px;' +
                             '  height: 64px;' +
                             '  margin-bottom: 18px;' +
                             '}' +
                             '.ytm-viz-bar {' +
                             '  width: 3px;' +
+                            '  margin: 0 2.5px;' +
                             '  height: var(--bar-peak, 32px);' +
                             '  background-color: rgba(255, 255, 255, 0.82);' +
                             '  border-radius: 99px;' +
@@ -253,6 +274,22 @@ class StreamMediaOptimizer(private val webView: WebView) {
                     }
 
                     if (existing && existing.parentElement && existing.parentElement.isConnected && existing.style.display !== 'none') {
+                        if (!isAncestryVisible(existing.parentElement)) {
+                            existing.style.display = 'none';
+                            return;
+                        }
+                        var hostRectNow = existing.parentElement.getBoundingClientRect();
+                        if (hostRectNow.width < 80 || hostRectNow.height < 80 || hostRectNow.top < -20 || hostRectNow.bottom > window.innerHeight + 20) {
+                            existing.style.display = 'none';
+                            return;
+                        }
+                        var cxNow = hostRectNow.left + hostRectNow.width / 2;
+                        var cyNow = hostRectNow.top + hostRectNow.height / 2;
+                        var topElNow = (typeof document.elementFromPoint === 'function') ? document.elementFromPoint(cxNow, cyNow) : null;
+                        if (!topElNow || !playerPage.contains(topElNow)) {
+                            existing.style.display = 'none';
+                            return;
+                        }
                         var isPlaying = !!(v && !v.paused && !v.ended);
                         var targetClass = isPlaying ? 'is-playing' : 'is-paused';
                         if (existing.className !== targetClass) {
@@ -300,7 +337,7 @@ class StreamMediaOptimizer(private val webView: WebView) {
 
                     var cx = hostRect.left + hostRect.width / 2;
                     var cy = hostRect.top + hostRect.height / 2;
-                    var topEl = document.elementFromPoint(cx, cy);
+                    var topEl = (typeof document.elementFromPoint === 'function') ? document.elementFromPoint(cx, cy) : null;
                     if (!topEl || !playerPage.contains(topEl)) {
                         if (existing) existing.style.display = 'none';
                         return;
@@ -348,21 +385,31 @@ class StreamMediaOptimizer(private val webView: WebView) {
                 window._ytmSyncVisualizerDom = syncVisualizerDom;
                 syncVisualizerDom();
 
-                if (!window._hasVisualizerObserver) {
-                    var targetLayout = document.querySelector('ytmusic-app-layout') || document.body || document.documentElement;
-                    if (targetLayout) {
+                if (!window._ytmVizObsLayout) {
+                    var targetLayout = document.querySelector('ytmusic-app-layout');
+                    if (targetLayout && typeof MutationObserver === 'function') {
                         try {
-                            var obs = new MutationObserver(function() {
+                            var layoutObs = new MutationObserver(function() {
                                 if (window._ytmSyncVisualizerDom) {
                                     window._ytmSyncVisualizerDom();
                                 }
                             });
-                            obs.observe(targetLayout, { attributes: true, attributeFilter: ['player-page-open', 'player-ui-state'] });
-                            var pp = document.querySelector('ytmusic-player-page');
-                            if (pp) {
-                                obs.observe(pp, { attributes: true, attributeFilter: ['player-page-open', 'player-page-ui-state', 'video-mode'] });
-                            }
-                            window._hasVisualizerObserver = true;
+                            layoutObs.observe(targetLayout, { attributes: true, attributeFilter: ['player-page-open', 'player-ui-state'] });
+                            window._ytmVizObsLayout = true;
+                        } catch (e) {}
+                    }
+                }
+                if (!window._ytmVizObsPage) {
+                    var targetPage = document.querySelector('ytmusic-player-page');
+                    if (targetPage && typeof MutationObserver === 'function') {
+                        try {
+                            var pageObs = new MutationObserver(function() {
+                                if (window._ytmSyncVisualizerDom) {
+                                    window._ytmSyncVisualizerDom();
+                                }
+                            });
+                            pageObs.observe(targetPage, { attributes: true, attributeFilter: ['player-page-open', 'player-page-ui-state', 'video-mode'] });
+                            window._ytmVizObsPage = true;
                         } catch (e) {}
                     }
                 }
@@ -377,6 +424,161 @@ class StreamMediaOptimizer(private val webView: WebView) {
                         } catch (e) {}
                     }, 1500);
                 }
+
+                function isDrcFormat(f) {
+                    if (!f) return false;
+                    return !!(
+                        f.isDrc ||
+                        (f.audioTrack && f.audioTrack.id && /drc/i.test(f.audioTrack.id)) ||
+                        (f.xtags && /drc=1/i.test(f.xtags))
+                    );
+                }
+
+                function isOpusFormat(f) {
+                    if (!f) return false;
+                    return !!(
+                        f.itag === 249 ||
+                        f.itag === 250 ||
+                        f.itag === 251 ||
+                        f.itag === 774 ||
+                        (f.mimeType && f.mimeType.toLowerCase().indexOf('opus') !== -1)
+                    );
+                }
+
+                function getFormatBitrate(f) {
+                    return Number((f && (f.averageBitrate || f.bitrate)) || 0);
+                }
+
+                function selectAudioFormatsForQuality(audioFormats, targetQ) {
+                    if (!Array.isArray(audioFormats) || audioFormats.length === 0 || targetQ === 'AUTO') {
+                        return audioFormats;
+                    }
+
+                    var pool = audioFormats;
+                    if (typeof MediaSource !== 'undefined' && typeof MediaSource.isTypeSupported === 'function') {
+                        var supported = pool.filter(function(f) {
+                            try {
+                                return !f.mimeType || MediaSource.isTypeSupported(f.mimeType);
+                            } catch (e) {
+                                return true;
+                            }
+                        });
+                        if (supported.length > 0) {
+                            pool = supported;
+                        }
+                    }
+
+                    var defaultTracks = pool.filter(function(f) {
+                        return f.audioTrack && f.audioTrack.audioIsDefault === true;
+                    });
+                    if (defaultTracks.length > 0) {
+                        pool = defaultTracks;
+                    } else {
+                        var nonDubbed = pool.filter(function(f) {
+                            return !(f.audioTrack && f.audioTrack.isAutoDubbed);
+                        });
+                        if (nonDubbed.length > 0) {
+                            pool = nonDubbed;
+                        }
+                    }
+
+                    var nonDrc = pool.filter(function(f) { return !isDrcFormat(f); });
+                    if (nonDrc.length > 0) {
+                        pool = nonDrc;
+                    }
+
+                    var stereoPool = pool.filter(function(f) {
+                        return !f.audioChannels || Number(f.audioChannels) <= 2;
+                    });
+                    if (stereoPool.length > 0) {
+                        pool = stereoPool;
+                    }
+
+                    var winner = null;
+                    if (targetQ === 'HIGH') {
+                        var ultraOrHigh = pool.filter(function(f) {
+                            return f.itag === 774 || f.itag === 141 || getFormatBitrate(f) >= 200000;
+                        });
+                        if (ultraOrHigh.length > 0) {
+                            ultraOrHigh.sort(function(a, b) {
+                                var diff = getFormatBitrate(b) - getFormatBitrate(a);
+                                if (diff !== 0) return diff;
+                                return (isOpusFormat(b) ? 1 : 0) - (isOpusFormat(a) ? 1 : 0);
+                            });
+                            winner = ultraOrHigh[0];
+                        } else {
+                            var opusPool = pool.filter(isOpusFormat);
+                            var highCandidates = opusPool.length > 0 ? opusPool : pool.slice();
+                            highCandidates.sort(function(a, b) { return getFormatBitrate(b) - getFormatBitrate(a); });
+                            winner = highCandidates[0];
+                        }
+                    } else if (targetQ === 'NORMAL') {
+                        var midCandidates = pool.filter(function(f) {
+                            var br = getFormatBitrate(f);
+                            return br >= 85000 && br <= 150000;
+                        });
+                        var normalCandidates = midCandidates.length > 0 ? midCandidates.slice() : pool.slice();
+                        var aac140 = null;
+                        var hasHigherOpus = false;
+                        for (var i = 0; i < normalCandidates.length; i++) {
+                            if (normalCandidates[i].itag === 140) aac140 = normalCandidates[i];
+                            if (normalCandidates[i].itag === 251) hasHigherOpus = true;
+                        }
+                        if (aac140 && hasHigherOpus) {
+                            winner = aac140;
+                        } else {
+                            normalCandidates.sort(function(a, b) {
+                                return Math.abs(getFormatBitrate(a) - 128000) - Math.abs(getFormatBitrate(b) - 128000);
+                            });
+                            winner = normalCandidates[0];
+                        }
+                    } else if (targetQ === 'LOW') {
+                        var lowCandidates = pool.filter(function(f) {
+                            var br = getFormatBitrate(f);
+                            return br > 0 && br <= 85000;
+                        });
+                        var lowPool = lowCandidates.length > 0 ? lowCandidates.slice() : pool.slice();
+                        var lowOpus = lowPool.filter(isOpusFormat);
+                        var rankedLow = lowOpus.length > 0 ? lowOpus : lowPool;
+                        rankedLow.sort(function(a, b) { return getFormatBitrate(a) - getFormatBitrate(b); });
+                        winner = rankedLow[0];
+                    }
+
+                    return winner ? [winner] : audioFormats;
+                }
+
+                function applyQualityToPlayerResponse(data, targetQ) {
+                    if (!data || !data.streamingData || !Array.isArray(data.streamingData.adaptiveFormats) || targetQ === 'AUTO') {
+                        return false;
+                    }
+                    var formats = data.streamingData.adaptiveFormats;
+                    var audioFormats = formats.filter(function(f) {
+                        return f && f.mimeType && f.mimeType.indexOf('audio/') === 0;
+                    });
+                    var videoFormats = formats.filter(function(f) {
+                        return !f || !f.mimeType || f.mimeType.indexOf('audio/') !== 0;
+                    });
+                    if (audioFormats.length === 0) return false;
+                    var selectedAudio = selectAudioFormatsForQuality(audioFormats, targetQ);
+                    if (!selectedAudio || selectedAudio.length === 0) return false;
+                    data.streamingData.adaptiveFormats = selectedAudio.concat(videoFormats);
+                    return true;
+                }
+                window._ytmApplyAudioQualityToResponse = applyQualityToPlayerResponse;
+
+                try {
+                    var initResp = window.ytInitialPlayerResponse;
+                    if (initResp && initResp.streamingData && Array.isArray(initResp.streamingData.adaptiveFormats)) {
+                        if (!initResp._ytmOrigAdaptiveFormats) {
+                            initResp._ytmOrigAdaptiveFormats = initResp.streamingData.adaptiveFormats.slice();
+                        }
+                        var curTargetQ = window._ytmAudioQuality || 'AUTO';
+                        initResp.streamingData.adaptiveFormats = initResp._ytmOrigAdaptiveFormats.slice();
+                        if (curTargetQ !== 'AUTO') {
+                            applyQualityToPlayerResponse(initResp, curTargetQ);
+                        }
+                    }
+                } catch (e) {}
 
                 if (!window._hasQualityFetchInterceptor && typeof window.fetch === 'function') {
                     window._hasQualityFetchInterceptor = true;
@@ -393,28 +595,8 @@ class StreamMediaOptimizer(private val webView: WebView) {
                                         var clone = response.clone();
                                         return clone.json().then(function(data) {
                                             try {
-                                                if (data && data.streamingData && Array.isArray(data.streamingData.adaptiveFormats)) {
-                                                    var formats = data.streamingData.adaptiveFormats;
-                                                    var audioFormats = formats.filter(function(f) {
-                                                        return f.mimeType && f.mimeType.indexOf('audio/') === 0;
-                                                    });
-                                                    var videoFormats = formats.filter(function(f) {
-                                                        return !f.mimeType || f.mimeType.indexOf('audio/') !== 0;
-                                                    });
-
-                                                    if (targetQ === 'HIGH') {
-                                                        audioFormats.sort(function(a, b) { return (b.bitrate || 0) - (a.bitrate || 0); });
-                                                    } else if (targetQ === 'LOW') {
-                                                        audioFormats.sort(function(a, b) { return (a.bitrate || 0) - (b.bitrate || 0); });
-                                                    } else if (targetQ === 'NORMAL') {
-                                                        audioFormats.sort(function(a, b) {
-                                                            var diffA = Math.abs((a.bitrate || 0) - 128000);
-                                                            var diffB = Math.abs((b.bitrate || 0) - 128000);
-                                                            return diffA - diffB;
-                                                        });
-                                                    }
-
-                                                    data.streamingData.adaptiveFormats = audioFormats.concat(videoFormats);
+                                                if (typeof window._ytmApplyAudioQualityToResponse === 'function' &&
+                                                    window._ytmApplyAudioQualityToResponse(data, targetQ)) {
                                                     var newHeaders = new Headers(response.headers);
                                                     newHeaders.delete('content-encoding');
                                                     newHeaders.delete('content-length');
@@ -436,8 +618,117 @@ class StreamMediaOptimizer(private val webView: WebView) {
                         });
                     };
                 }
+
+                function getPlayerVideoId(mp) {
+                    var vid = '';
+                    if (mp && typeof mp.getVideoData === 'function') {
+                        var vd = mp.getVideoData();
+                        if (vd && vd.video_id) vid = String(vd.video_id).trim();
+                    }
+                    if (!vid) {
+                        var mUrl = window.location.href.match(/[?&]v=([\w-]{11})/);
+                        if (mUrl) vid = mUrl[1];
+                    }
+                    return vid;
+                }
+
+                function reloadCurrentTrackStream() {
+                    try {
+                        var mp = document.getElementById('movie_player') || document.querySelector('.html5-video-player');
+                        var v = document.querySelector('video');
+                        if (!mp || !v) return;
+                        var isAdDom = !!(
+                            document.querySelector('.ad-showing, .ad-interrupting, .ytp-ad-player-overlay') ||
+                            (mp.classList && (mp.classList.contains('ad-showing') || mp.classList.contains('ad-interrupting')))
+                        );
+                        if (window._ytmAdSkipping || isAdDom) return;
+                        if (!isFinite(v.duration) || v.duration <= 0) return;
+
+                        var vid = getPlayerVideoId(mp);
+                        if (!vid) return;
+
+                        var resumePos = (isFinite(v.currentTime) && v.currentTime > 0) ? Math.max(0, Math.round(v.currentTime * 10) / 10) : 0;
+                        if (v.duration - resumePos < 2.0) return;
+                        var wasPlaying = !v.paused && !v.ended;
+
+                        if (typeof window._ytmCancelEndedFallback === 'function') {
+                            window._ytmCancelEndedFallback();
+                        }
+
+                        if (resumePos > 1) {
+                            window._ytmPendingQualityResume = {
+                                vid: vid,
+                                pos: resumePos,
+                                sawReload: false,
+                                expiresAt: Date.now() + (wasPlaying ? 15000 : 600000)
+                            };
+                            if (!v._hasQualityResumeHook) {
+                                v._hasQualityResumeHook = true;
+                                var restoreQualityPos = function() {
+                                    var pending = window._ytmPendingQualityResume;
+                                    if (!pending) return;
+                                    if (Date.now() > pending.expiresAt) {
+                                        window._ytmPendingQualityResume = null;
+                                        return;
+                                    }
+                                    var activeMp = document.getElementById('movie_player') || document.querySelector('.html5-video-player');
+                                    var curVid = getPlayerVideoId(activeMp);
+                                    if (curVid && curVid !== pending.vid) {
+                                        window._ytmPendingQualityResume = null;
+                                        return;
+                                    }
+                                    if (!pending.sawReload) return;
+                                    if (isFinite(v.duration) && v.duration > pending.pos && v.currentTime < 1.0) {
+                                        try {
+                                            v.currentTime = pending.pos;
+                                            window._ytmPendingQualityResume = null;
+                                        } catch (e) {}
+                                    } else if (v.currentTime >= pending.pos - 1.5) {
+                                        window._ytmPendingQualityResume = null;
+                                    }
+                                };
+                                ['emptied', 'loadstart'].forEach(function(evt) {
+                                    v.addEventListener(evt, function() {
+                                        if (window._ytmPendingQualityResume) {
+                                            window._ytmPendingQualityResume.sawReload = true;
+                                        }
+                                    });
+                                });
+                                ['loadedmetadata', 'canplay', 'playing'].forEach(function(evt) {
+                                    v.addEventListener(evt, restoreQualityPos);
+                                });
+                            }
+                        } else {
+                            window._ytmPendingQualityResume = null;
+                        }
+
+                        if (wasPlaying) {
+                            window._ytmUserIntentPlaying = true;
+                            window._ytmUnexpectedPauseStart = 0;
+                            window._ytmTrackTransitionUntil = Date.now() + 2500;
+                            if (typeof mp.loadVideoById === 'function') {
+                                mp.loadVideoById({ videoId: vid, startSeconds: resumePos });
+                            }
+                        } else if (typeof mp.cueVideoById === 'function') {
+                            mp.cueVideoById({ videoId: vid, startSeconds: resumePos });
+                        }
+                    } catch (e) {}
+                }
+
+                if ($reloadLiteral) {
+                    reloadCurrentTrackStream();
+                }
             })();
         """.trimIndent()
-        webView.evaluateJavascript(script, null)
+        }
+
+        private fun quoteJsString(value: String): String {
+            val escaped = value
+                .replace("\\", "\\\\")
+                .replace("\"", "\\\"")
+                .replace("\n", "\\n")
+                .replace("\r", "\\r")
+            return "\"$escaped\""
+        }
     }
 }

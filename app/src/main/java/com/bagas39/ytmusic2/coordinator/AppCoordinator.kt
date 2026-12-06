@@ -445,9 +445,11 @@ class AppCoordinator(private val activity: AppCompatActivity) {
             ).show()
         }
         viewController.onAudioQualityChanged = { quality ->
+            val changed = quality != streamOptimizer.audioQuality
+            val shouldReloadOnline = changed && !offlinePlayer.isOfflineActive
             val prefs = activity.getSharedPreferences("ytm_prefs", android.content.Context.MODE_PRIVATE)
             prefs.edit().putString("audio_quality", quality.name).apply()
-            streamOptimizer.setAudioQuality(quality)
+            streamOptimizer.setAudioQuality(quality, applyImmediately = shouldReloadOnline)
             downloader.audioQuality = quality
             Toast.makeText(
                 activity,

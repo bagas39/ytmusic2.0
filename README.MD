@@ -86,7 +86,7 @@
 
 ### Detail Summary by Capability
 
-- **Audio quality tiers**: Choose between `Auto` (Adaptive), `Low` (`48-96 kbps`), `Normal` (`128-192 kbps`), and `High` (`160-320 kbps`) for both streaming and MP3 downloads.
+- **Audio quality tiers**: Choose between `Auto` (Adaptive), `Low` (`~50-70 kbps`), `Normal` (`~128 kbps`), and `High` (`~160 kbps`) for both streaming and MP3 downloads.
 - **Equalizer and pitch presets**: Select `Flat`, `Bass Boost`, `Vocal`, `Rock`, `Pop`, or `Custom` across `60 Hz`, `230 Hz`, `910 Hz`, `3.6 kHz`, and `14 kHz` bands, or switch playback character with `Normal (1.0x)`, `Nightcore (1.12x)`, and `Slowed / Chill (0.85x)`.
 - **Android TV, car, and headset controls**: Hardware media buttons (`MediaSessionCompat` and `MainActivity.dispatchKeyEvent`), automatic pause when headphones disconnect (`ACTION_AUDIO_BECOMING_NOISY`), Sleep Timer presets with live countdown, and high-contrast D-Pad focus rings work out of the box.
 
@@ -100,7 +100,7 @@ YTMusic 2.0 unlocks background playback, local MP3 downloading, synced `.lrc` ly
 | :--- | :--- | :--- | :--- |
 | Screen-off background playback | No | Yes | Yes (Foreground service + WakeLock) |
 | Ad-free streaming | No | Yes | Yes (`fetch` sanitization + observer skip) |
-| Audio quality selection | Limited | High bitrate unlocked | 4 tiers (`Auto`, `48-96`, `128-192`, `160-320 kbps`) |
+| Audio quality selection | Limited | High bitrate unlocked | 4 tiers (`Auto`, `~50-70`, `~128`, `~160 kbps`) |
 | Audio-Only data saver | Partial | Partial | Yes (144p video lock + YTM Shield stats) |
 | Synced karaoke lyrics (`.lrc`) | Static only | Timed catalog | Yes (Tap-to-seek + 4 providers + local `.lrc`) |
 | Offline MP3 downloads | No | Encrypted app cache | Yes (Portable MP3 + cover + `.lrc` files) |
@@ -180,7 +180,7 @@ app/src/main/java/com/bagas39/ytmusic2/
 │   └── LyricsRepository.kt              # Multi-provider lyrics client (LRCLIB, NetEase, KuGou, Lyrics.ovh) + .lrc cache
 │
 ├── player/
-│   ├── AudioQuality.kt                  # Quality tiers (Auto, Low 48-96, Normal 128-192, High 160-320 kbps)
+│   ├── AudioQuality.kt                  # Quality tiers (Auto, Low ~50-70, Normal ~128, High ~160 kbps)
 │   ├── OfflinePlayerManager.kt          # Local MediaPlayer engine with shuffle, repeat, and progress ticks
 │   └── RepeatMode.kt                    # Repeat state enum (OFF, ALL, ONE)
 │
@@ -277,7 +277,7 @@ Smart Auto-Download counts repeated listens of online tracks and activates on th
 
 ### Which audio quality tiers and Audio FX controls are included?
 
-YTMusic 2.0 supports `Auto` (Adaptive), `Low` (`48-96 kbps`), `Normal` (`128-192 kbps`), and `High` (`160-320 kbps`) bitrate modes alongside a 5-band Equalizer (`60 Hz` to `14 kHz`), Bass Boost, Volume Normalizer, and speed/pitch presets (`Normal 1.0x`, `Nightcore 1.12x`, and `Slowed / Chill 0.85x`).
+YTMusic 2.0 supports `Auto` (Adaptive), `Low` (`~50-70 kbps`), `Normal` (`~128 kbps`), and `High` (`~160 kbps`) bitrate modes alongside a 5-band Equalizer (`60 Hz` to `14 kHz`), Bass Boost, Volume Normalizer, and speed/pitch presets (`Normal 1.0x`, `Nightcore 1.12x`, and `Slowed / Chill 0.85x`).
 
 ---
 

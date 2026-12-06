@@ -127,6 +127,7 @@ class SongDownloader(private val context: Context) {
             title = title,
             artist = artist,
             forceDownload = forceDownload,
+            audioQuality = audioQuality,
             onStart = onStart,
             onDuplicateFound = onDuplicateFound,
             onSuccess = onSuccess,
@@ -189,11 +190,10 @@ class SongDownloader(private val context: Context) {
 
         val taskStartMs = System.currentTimeMillis()
         val request = YoutubeDLRequest("https://music.youtube.com/watch?v=${task.videoId}").apply {
-            val formatSpec = if (audioQuality == AudioQuality.LOW) "ba[abr<=96]/ba" else "ba"
-            addOption("-f", formatSpec)
+            addOption("-f", task.audioQuality.ytDlpFormatSpec)
             addOption("-x")
             addOption("--audio-format", "mp3")
-            addOption("--audio-quality", audioQuality.ytDlpQuality)
+            addOption("--audio-quality", task.audioQuality.ytDlpQuality)
             addOption("--write-thumbnail")
             addOption("--embed-thumbnail")
             addOption("--add-metadata")
