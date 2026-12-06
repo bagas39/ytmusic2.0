@@ -18,17 +18,142 @@ import com.yausername.youtubedl_android.YoutubeDL
 import com.yausername.youtubedl_android.YoutubeDLRequest
 import java.io.File
 import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
 
-class SongDownloader(private val context: Context) {
+class SongDownloader(context: Context) {
 
     companion object {
         const val DOWNLOAD_CHANNEL_ID = "ytm_download_channel"
         const val DOWNLOAD_NOTIFICATION_ID = 202
+
+        private val INVALID_FILENAME_CHARS_REGEX =
+            Regex("[\\\\/:*?\"<>|\\u0000-\\u001f\\u29f8\\uff0f\\uff1a\\uff0a\\uff1f\\uff02\\uff1c\\uff1e\\uff5c]+")
+        private val MATCH_SEPARATORS_REGEX =
+            Regex("[\\\\/:*?\"<>|\\u29f8\\uff0f\\uff1a\\uff0a\\uff1f\\uff02\\uff1c\\uff1e\\uff5c_\\-]+")
+        private val PROMO_SUFFIX_REGEX = Regex(
+            """[(\[]\s*(?:(?:official\s+(?:music\s+|lyric\s+|lyrics\s+|hd\s+|4k\s+)?(?:audio|video|visualizer|mv)(?:\s*[-/]\s*(?:hd|hq|4k|remastered))?)|(?:music\s+video)|(?:lyric(?:s)?(?:\s+video)?)|(?:with\s+lyrics)|(?:audio(?:\s+only)?)|(?:visualizer)|(?:mv)|(?:hd)|(?:hq))\s*[)\]]""",
+            RegexOption.IGNORE_CASE
+        )
+
+        fun normalizeForMatch(raw: String): String {
+            return raw.lowercase()
+                .replace(MATCH_SEPARATORS_REGEX, " ")
+                .replace(Regex("\\s+"), " ")
+                .trim()
+        }
+
+        fun stripPromoSuffix(raw: String): String {
+            return normalizeForMatch(raw.replace(PROMO_SUFFIX_REGEX, ""))
+        }
+
+        fun sanitizeFilenameComponent(raw: String): String {
+            return raw
+                .replace(INVALID_FILENAME_CHARS_REGEX, " ")
+                .replace(Regex("\\s+"), " ")
+                .trim()
+                .trim('.')
+        }
+
+        private fun hasArtistPrefix(title: String, artist: String): Boolean {
+            val rawArtist = artist.trim()
+            val cleanArtist = sanitizeFilenameComponent(artist)
+            if (rawArtist.isEmpty() && cleanArtist.isEmpty()) return false
+
+            val rawTitle = title.trim()
+            val cleanTitle = sanitizeFilenameComponent(title)
+
+            fun matchesPrefix(candidateTitle: String, candidateArtist: String): Boolean {
+                if (candidateTitle.isEmpty() || candidateArtist.isEmpty()) return false
+                return Regex(
+                    "^${Regex.escape(candidateArtist)}\\s*[-\\u2013\\u2014]\\s*",
+                    RegexOption.IGNORE_CASE
+                ).containsMatchIn(candidateTitle)
+            }
+
+            if (matchesPrefix(rawTitle, rawArtist) || matchesPrefix(cleanTitle, cleanArtist)) {
+                return true
+            }
+
+            val dashMatch = Regex("^(.+?)\\s+[-\\u2013\\u2014]\\s+").find(rawTitle) ?: return false
+            val cleanTitlePrefix = sanitizeFilenameComponent(dashMatch.groupValues[1])
+            return cleanArtist.isNotEmpty() && (
+                cleanTitlePrefix.equals(cleanArtist, ignoreCase = true) ||
+                    normalizeForMatch(cleanTitlePrefix) == normalizeForMatch(cleanArtist)
+                )
+        }
+
+        fun buildOutputTemplate(title: String, artist: String = ""): String {
+            val cleanArtist = sanitizeFilenameComponent(artist)
+            if (cleanArtist.isBlank()) return "%(title)s.%(ext)s"
+            if (hasArtistPrefix(title, artist)) return "%(title)s.%(ext)s"
+
+            val escapedArtist = cleanArtist.replace("%", "%%")
+            return "$escapedArtist - %(title)s.%(ext)s"
+        }
+
+        fun findMatchingAudioFile(files: List<File>, title: String, artist: String = ""): File? {
+            if (title.isBlank()) return null
+
+            val audioFiles = files.filter { FileUtils.isAudio(it.name) }
+            if (audioFiles.isEmpty()) return null
+
+            val normTitle = normalizeForMatch(title)
+            val coreTitle = stripPromoSuffix(title)
+            if (normTitle.isEmpty()) return null
+
+            val cleanArtist = sanitizeFilenameComponent(artist)
+            val alreadyPrefixed = hasArtistPrefix(title, artist)
+
+            if (cleanArtist.isNotEmpty() && !alreadyPrefixed) {
+                val artistTitle = "$cleanArtist - $title"
+                val normArtistTitle = normalizeForMatch(artistTitle)
+                val coreArtistTitle = stripPromoSuffix(artistTitle)
+                val artistMatch = audioFiles.firstOrNull { f ->
+                    val rawName = f.nameWithoutExtension
+                    val normFile = normalizeForMatch(rawName)
+                    val coreFile = stripPromoSuffix(rawName)
+                    normFile == normArtistTitle || (coreArtistTitle.isNotEmpty() && coreFile == coreArtistTitle)
+                }
+                if (artistMatch != null) return artistMatch
+            }
+
+            return audioFiles.firstOrNull { f ->
+                val rawName = f.nameWithoutExtension
+                val normFile = normalizeForMatch(rawName)
+                val coreFile = stripPromoSuffix(rawName)
+                normFile == normTitle || (coreTitle.isNotEmpty() && coreFile == coreTitle)
+            }
+        }
+
+        fun isTempDownloadFile(name: String): Boolean {
+            val lower = name.lowercase()
+            return lower.endsWith(".part") ||
+                lower.endsWith(".ytdl") ||
+                lower.endsWith(".temp") ||
+                lower.contains(".temp.")
+        }
     }
 
+    private val appContext: Context = context.applicationContext
     private val mainHandler = Handler(Looper.getMainLooper())
     private val queue = ConcurrentLinkedQueue<DownloadTask>()
+    private val pendingDuplicateChecks = HashSet<String>()
+    private val ytdlpLock = Any()
+    private val statusNotificationIdGen = AtomicInteger(DOWNLOAD_NOTIFICATION_ID + 1)
+
+    @Volatile
+    private var isInitialized: Boolean = false
+
+    @Volatile
+    private var initFailed: Boolean = false
+
+    @Volatile
+    private var initErrorMessage: String? = null
+
+    @Volatile
+    private var initDoneLatch = CountDownLatch(0)
 
     @Volatile
     var isBusy: Boolean = false
@@ -48,56 +173,65 @@ class SongDownloader(private val context: Context) {
     }
 
     fun init(onInitFailed: ((String) -> Unit)? = null) {
+        if (isInitialized) return
+        val latch = CountDownLatch(1)
+        synchronized(this) {
+            if (isInitialized) return
+            initFailed = false
+            initErrorMessage = null
+            initDoneLatch = latch
+        }
+
         try {
-            YoutubeDL.getInstance().init(context)
-            // Remove legacy bundled FFmpeg cache left by older installs.
-            thread {
+            thread(name = "ytm-ytdlp-init") {
                 try {
-                    val legacyFfmpegDir = File(context.noBackupFilesDir, "youtubedl-android/packages/ffmpeg")
-                    if (legacyFfmpegDir.exists()) {
-                        legacyFfmpegDir.deleteRecursively()
+                    synchronized(ytdlpLock) {
+                        if (!isInitialized) {
+                            YoutubeDL.getInstance().init(appContext)
+                            // Remove legacy bundled FFmpeg cache left by older installs.
+                            try {
+                                val legacyFfmpegDir = File(appContext.noBackupFilesDir, "youtubedl-android/packages/ffmpeg")
+                                if (legacyFfmpegDir.exists()) {
+                                    legacyFfmpegDir.deleteRecursively()
+                                }
+                            } catch (_: Exception) {}
+                            isInitialized = true
+                        }
                     }
-                } catch (_: Exception) {}
-                try {
-                    YoutubeDL.getInstance().updateYoutubeDL(context, YoutubeDL.UpdateChannel.STABLE)
-                } catch (_: Exception) {}
+                } catch (e: Exception) {
+                    val msg = e.message ?: "Gagal inisialisasi yt-dlp"
+                    initFailed = true
+                    initErrorMessage = msg
+                    mainHandler.post {
+                        onInitFailed?.invoke(msg)
+                    }
+                } finally {
+                    latch.countDown()
+                }
+
+                if (isInitialized && !initFailed) {
+                    try {
+                        synchronized(ytdlpLock) {
+                            YoutubeDL.getInstance().updateYoutubeDL(appContext, YoutubeDL.UpdateChannel.STABLE)
+                        }
+                    } catch (_: Exception) {}
+                }
             }
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
+            val msg = e.message ?: "Gagal inisialisasi yt-dlp"
+            initFailed = true
+            initErrorMessage = msg
+            latch.countDown()
             mainHandler.post {
-                onInitFailed?.invoke(e.message ?: "Gagal inisialisasi yt-dlp")
+                onInitFailed?.invoke(msg)
             }
         }
     }
 
-    fun findDuplicateFile(title: String): File? {
+    @JvmOverloads
+    fun findDuplicateFile(title: String, artist: String = ""): File? {
         if (title.isBlank()) return null
-        val existingFiles = FileUtils.getOfflineAudioFiles()
-
-        fun normalize(raw: String): String {
-            return raw.lowercase()
-                .replace(Regex("[\\\\/:*?\"<>|\u29f8\uff0f\uff1a\uff0a\uff1f\uff02\uff1c\uff1e\uff5c_\\-]+"), " ")
-                .replace(Regex("\\s+"), " ")
-                .trim()
-        }
-
-        fun stripSuffix(raw: String): String {
-            val stripped = raw.replace(
-                Regex("[(\\[](?:official|lyric|lyrics|audio|video|visualizer|music video|mv|hd|hq|remastered)[^)\\]]*[)\\]]", RegexOption.IGNORE_CASE),
-                ""
-            )
-            return normalize(stripped)
-        }
-
-        val normTitle = normalize(title)
-        val coreTitle = stripSuffix(title)
-        if (normTitle.isEmpty()) return null
-
-        return existingFiles.firstOrNull { f ->
-            val rawName = f.nameWithoutExtension
-            val normFile = normalize(rawName)
-            val coreFile = stripSuffix(rawName)
-            normFile == normTitle || (coreTitle.isNotEmpty() && coreFile == coreTitle)
-        }
+        return findMatchingAudioFile(FileUtils.getOfflineAudioFiles(), title, artist)
     }
 
     fun downloadSong(
@@ -113,15 +247,6 @@ class SongDownloader(private val context: Context) {
         onQueued: ((displayTitle: String, queuePosition: Int) -> Unit)? = null
     ) {
         val displayTitle = if (title.isNotBlank()) title else "Lagu ($videoId)"
-
-        if (!forceDownload && title.isNotBlank()) {
-            val duplicate = findDuplicateFile(title)
-            if (duplicate != null) {
-                onDuplicateFound?.invoke(duplicate)
-                return
-            }
-        }
-
         val task = DownloadTask(
             videoId = videoId,
             title = title,
@@ -135,21 +260,82 @@ class SongDownloader(private val context: Context) {
             onError = onError
         )
 
-        synchronized(this) {
+        val shouldCheckDuplicate = synchronized(this) {
             if (activeVideoId == videoId) {
-                onError?.invoke(displayTitle, "Lagu ini sedang dalam proses pengunduhan")
+                mainHandler.post {
+                    onError?.invoke(displayTitle, "Lagu ini sedang dalam proses pengunduhan")
+                }
                 return
             }
             if (queue.any { it.videoId == videoId }) {
-                onError?.invoke(displayTitle, "Lagu sudah ada di antrean unduhan")
+                mainHandler.post {
+                    onError?.invoke(displayTitle, "Lagu sudah ada di antrean unduhan")
+                }
+                return
+            }
+            if (!forceDownload && title.isNotBlank()) {
+                if (!pendingDuplicateChecks.add(videoId)) {
+                    return
+                }
+                true
+            } else {
+                false
+            }
+        }
+
+        if (shouldCheckDuplicate) {
+            thread(name = "ytm-dl-dup-check") {
+                try {
+                    val duplicate = try {
+                        findDuplicateFile(title, artist)
+                    } catch (_: Exception) {
+                        null
+                    }
+                    if (duplicate != null) {
+                        mainHandler.post {
+                            onDuplicateFound?.invoke(duplicate)
+                        }
+                    } else {
+                        enqueueTask(task, displayTitle, onQueued, onError)
+                    }
+                } finally {
+                    synchronized(this@SongDownloader) {
+                        pendingDuplicateChecks.remove(videoId)
+                    }
+                }
+            }
+            return
+        }
+
+        enqueueTask(task, displayTitle, onQueued, onError)
+    }
+
+    private fun enqueueTask(
+        task: DownloadTask,
+        displayTitle: String,
+        onQueued: ((displayTitle: String, queuePosition: Int) -> Unit)?,
+        onError: ((displayTitle: String, error: String) -> Unit)?
+    ) {
+        synchronized(this) {
+            if (activeVideoId == task.videoId) {
+                mainHandler.post {
+                    onError?.invoke(displayTitle, "Lagu ini sedang dalam proses pengunduhan")
+                }
+                return
+            }
+            if (queue.any { it.videoId == task.videoId }) {
+                mainHandler.post {
+                    onError?.invoke(displayTitle, "Lagu sudah ada di antrean unduhan")
+                }
                 return
             }
 
             if (isBusy) {
                 queue.add(task)
                 val position = queue.size
-                onQueued?.invoke(displayTitle, position)
-                return
+                mainHandler.post {
+                    onQueued?.invoke(displayTitle, position)
+                }
             } else {
                 isBusy = true
                 activeVideoId = task.videoId
@@ -168,12 +354,12 @@ class SongDownloader(private val context: Context) {
             } else {
                 isBusy = false
                 activeVideoId = null
+                cancelProgressNotification()
             }
         }
     }
 
     private fun processTask(task: DownloadTask) {
-        val dir = FileUtils.getDownloadDir()
         val displayTitle = if (task.title.isNotBlank()) task.title else "Lagu (${task.videoId})"
 
         mainHandler.post {
@@ -188,54 +374,137 @@ class SongDownloader(private val context: Context) {
             ongoing = true
         )
 
-        val taskStartMs = System.currentTimeMillis()
-        val request = YoutubeDLRequest("https://music.youtube.com/watch?v=${task.videoId}").apply {
-            addOption("-f", task.audioQuality.ytDlpFormatSpec)
-            addOption("-x")
-            addOption("--audio-format", "mp3")
-            addOption("--audio-quality", task.audioQuality.ytDlpQuality)
-            addOption("--write-thumbnail")
-            addOption("--embed-thumbnail")
-            addOption("--add-metadata")
-            addOption("--no-playlist")
-            addOption("-o", dir.absolutePath + "/%(title)s.%(ext)s")
+        try {
+            thread(name = "ytm-song-dl") {
+                runTaskInBackground(task, displayTitle)
+            }
+        } catch (e: Throwable) {
+            val posted = mainHandler.post {
+                try {
+                    task.onError?.invoke(displayTitle, e.message ?: "Gagal memulai unduhan")
+                } finally {
+                    processNextInQueue()
+                }
+            }
+            if (!posted) {
+                processNextInQueue()
+            }
         }
+    }
 
-        thread {
-            var exitCode = -1
-            var output: String? = null
-            var errorMessage: String? = null
+    private fun runTaskInBackground(task: DownloadTask, displayTitle: String) {
+        var exitCode = -1
+        var output: String? = null
+        var errorMessage: String? = null
+        var recentAudio: File? = null
+        var downloadedAudio: File? = null
 
+        try {
             try {
-                var lastProgress = -1
-                val response = YoutubeDL.getInstance().execute(request) { progress, etaInSeconds, _ ->
-                    val p = progress.toInt()
-                    if (p != lastProgress) {
-                        lastProgress = p
-                        val etaText = if (etaInSeconds > 0) " (sisa ${etaInSeconds}s)" else ""
-                        val queueStatus = if (queue.isNotEmpty()) " [Antrean: ${queue.size}]" else ""
-                        updateDownloadNotification(
-                            title = "Mengunduh: $displayTitle",
-                            text = if (p > 0) "$p%$etaText$queueStatus" else "Memproses audio...$queueStatus",
-                            progress = p,
-                            ongoing = true
-                        )
+                initDoneLatch.await()
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+            }
+
+            if (!isInitialized && !initFailed) {
+                synchronized(ytdlpLock) {
+                    if (!isInitialized && !initFailed) {
+                        try {
+                            YoutubeDL.getInstance().init(appContext)
+                            isInitialized = true
+                        } catch (e: Exception) {
+                            initFailed = true
+                            initErrorMessage = e.message ?: "Gagal inisialisasi yt-dlp"
+                        }
                     }
                 }
-                output = response.out
-                exitCode = response.exitCode
-            } catch (e: Exception) {
+            }
+
+            if (initFailed || !isInitialized) {
+                errorMessage = initErrorMessage ?: "yt-dlp gagal diinisialisasi"
+            } else {
+                val dir = FileUtils.getDownloadDir()
+                val outputTemplate = buildOutputTemplate(task.title, task.artist)
+                val request = YoutubeDLRequest("https://music.youtube.com/watch?v=${task.videoId}").apply {
+                    addOption("-f", task.audioQuality.ytDlpFormatSpec)
+                    addOption("-x")
+                    addOption("--audio-format", "mp3")
+                    addOption("--audio-quality", task.audioQuality.ytDlpQuality)
+                    addOption("--write-thumbnail")
+                    addOption("--embed-thumbnail")
+                    addOption("--add-metadata")
+                    addOption("--no-playlist")
+                    addOption("--no-mtime")
+                    addOption("--socket-timeout", "30")
+                    addOption("--retries", "3")
+                    addOption("--fragment-retries", "3")
+                    if (task.forceDownload) {
+                        addOption("--force-overwrites")
+                    }
+                    addOption("-o", File(dir, outputTemplate).absolutePath)
+                }
+
+                var preSnapshot: Map<String, Long> = emptyMap()
+                var preTempFiles: Map<String, Long> = emptyMap()
+
+                synchronized(ytdlpLock) {
+                    preSnapshot = FileUtils.getOfflineAudioFiles().associate { it.absolutePath to it.lastModified() }
+                    preTempFiles = listTempFiles(dir).associate { it.absolutePath to it.lastModified() }
+
+                    try {
+                        var lastProgress = -1
+                        val response = YoutubeDL.getInstance().execute(request) { progress, etaInSeconds, _ ->
+                            val p = progress.toInt()
+                            if (p != lastProgress) {
+                                lastProgress = p
+                                val etaText = if (etaInSeconds > 0) " (sisa ${etaInSeconds}s)" else ""
+                                val queueStatus = if (queue.isNotEmpty()) " [Antrean: ${queue.size}]" else ""
+                                updateDownloadNotification(
+                                    title = "Mengunduh: $displayTitle",
+                                    text = if (p > 0) "$p%$etaText$queueStatus" else "Memproses audio...$queueStatus",
+                                    progress = p,
+                                    ongoing = true
+                                )
+                            }
+                        }
+                        output = response.out
+                        exitCode = response.exitCode
+                    } catch (e: Exception) {
+                        errorMessage = e.message ?: "Kesalahan tidak diketahui"
+                    }
+                }
+
+                recentAudio = FileUtils.getOfflineAudioFiles().firstOrNull { f ->
+                    val prevModified = preSnapshot[f.absolutePath]
+                    prevModified == null || f.lastModified() > prevModified
+                }
+                downloadedAudio = recentAudio ?: if (exitCode == 0) findDuplicateFile(task.title, task.artist) else null
+
+                if (exitCode == 0 || recentAudio != null) {
+                    try {
+                        FileUtils.moveStrayThumbnailsToCoversDir()
+                    } catch (_: Exception) {}
+
+                    val resolvedTitle = task.title.ifBlank { downloadedAudio?.nameWithoutExtension.orEmpty() }
+                    try {
+                        LyricsRepository.downloadAndSaveLrcForOfflineSong(
+                            title = resolvedTitle,
+                            artist = task.artist,
+                            targetDir = FileUtils.getLyricsDir(),
+                            mp3File = downloadedAudio
+                        )
+                    } catch (_: Exception) {}
+                } else {
+                    cleanupOrphanedTempFiles(dir, preTempFiles)
+                }
+            }
+        } catch (e: Throwable) {
+            if (errorMessage == null) {
                 errorMessage = e.message ?: "Kesalahan tidak diketahui"
             }
-
-            try {
-                FileUtils.moveStrayThumbnailsToCoversDir()
-            } catch (_: Exception) {}
-
-            val recentAudio = FileUtils.getOfflineAudioFiles().firstOrNull { f ->
-                f.lastModified() >= taskStartMs - 5_000L
-            }
-            val downloadedAudio = recentAudio ?: if (exitCode == 0) findDuplicateFile(task.title) else null
+        } finally {
+            val finalRecentAudio = recentAudio
+            val finalExitCode = exitCode
             val resolvedTitle = task.title.ifBlank { downloadedAudio?.nameWithoutExtension.orEmpty() }
             val finalDisplayTitle = resolvedTitle.ifBlank { displayTitle }
             val fullErrMsg = errorMessage
@@ -247,56 +516,76 @@ class SongDownloader(private val context: Context) {
                 ?.take(160)
                 ?: fullErrMsg
 
-            if (exitCode == 0 || recentAudio != null) {
+            val posted = mainHandler.post {
                 try {
-                    LyricsRepository.downloadAndSaveLrcForOfflineSong(
-                        title = resolvedTitle,
-                        artist = task.artist,
-                        targetDir = FileUtils.getLyricsDir(),
-                        mp3File = downloadedAudio
-                    )
-                } catch (_: Exception) {}
-            }
-
-            mainHandler.post {
-                when {
-                    exitCode == 0 -> {
-                        updateDownloadNotification(
-                            title = "Unduhan Selesai",
-                            text = "$finalDisplayTitle tersimpan di offline",
-                            isDone = true
-                        )
-                        task.onSuccess?.invoke(finalDisplayTitle)
-                    }
-                    recentAudio != null -> {
-                        Log.e("SongDownloader", "Post-processing/FFmpeg gagal untuk $finalDisplayTitle (exitCode=$exitCode): $fullErrMsg")
-                        updateDownloadNotification(
-                            title = "Tersimpan (${recentAudio.extension.uppercase()}) - Konversi MP3 Gagal",
-                            text = "$finalDisplayTitle tersimpan tanpa konversi MP3: $compactErrMsg",
-                            isDone = true
-                        )
-                        val partialCallback = task.onPartialSuccess
-                        if (partialCallback != null) {
-                            partialCallback.invoke(finalDisplayTitle, recentAudio.name, compactErrMsg)
-                        } else {
+                    when {
+                        finalExitCode == 0 -> {
+                            updateDownloadNotification(
+                                title = "Unduhan Selesai",
+                                text = "$finalDisplayTitle tersimpan di offline",
+                                ongoing = false,
+                                isDone = true
+                            )
                             task.onSuccess?.invoke(finalDisplayTitle)
                         }
+                        finalRecentAudio != null -> {
+                            Log.e(
+                                "SongDownloader",
+                                "Post-processing/FFmpeg gagal untuk $finalDisplayTitle (exitCode=$finalExitCode): $fullErrMsg"
+                            )
+                            updateDownloadNotification(
+                                title = "Tersimpan (${finalRecentAudio.extension.uppercase()}) - Konversi MP3 Gagal",
+                                text = "$finalDisplayTitle tersimpan tanpa konversi MP3: $compactErrMsg",
+                                ongoing = false,
+                                isDone = true
+                            )
+                            val partialCallback = task.onPartialSuccess
+                            if (partialCallback != null) {
+                                partialCallback.invoke(finalDisplayTitle, finalRecentAudio.name, compactErrMsg)
+                            } else {
+                                task.onSuccess?.invoke(finalDisplayTitle)
+                            }
+                        }
+                        else -> {
+                            Log.e("SongDownloader", "Unduh gagal untuk $displayTitle (exitCode=$finalExitCode): $fullErrMsg")
+                            val failTitle = if (finalExitCode != -1) "Unduh Gagal (Kode $finalExitCode)" else "Unduh Gagal"
+                            updateDownloadNotification(
+                                title = failTitle,
+                                text = compactErrMsg,
+                                ongoing = false,
+                                isDone = false
+                            )
+                            val callbackMsg = if (finalExitCode != -1) "Unduh gagal (kode $finalExitCode): $compactErrMsg" else compactErrMsg
+                            task.onError?.invoke(displayTitle, callbackMsg)
+                        }
                     }
-                    else -> {
-                        Log.e("SongDownloader", "Unduh gagal untuk $displayTitle (exitCode=$exitCode): $fullErrMsg")
-                        val failTitle = if (exitCode != -1) "Unduh Gagal (Kode $exitCode)" else "Unduh Gagal"
-                        updateDownloadNotification(
-                            title = failTitle,
-                            text = compactErrMsg,
-                            ongoing = false
-                        )
-                        val callbackMsg = if (exitCode != -1) "Unduh gagal (kode $exitCode): $compactErrMsg" else compactErrMsg
-                        task.onError?.invoke(displayTitle, callbackMsg)
-                    }
+                } catch (e: Throwable) {
+                    Log.e("SongDownloader", "Gagal memproses hasil unduhan", e)
+                } finally {
+                    processNextInQueue()
                 }
+            }
+            if (!posted) {
                 processNextInQueue()
             }
         }
+    }
+
+    private fun listTempFiles(dir: File): List<File> {
+        return dir.listFiles { f -> f.isFile && isTempDownloadFile(f.name) }?.toList() ?: emptyList()
+    }
+
+    private fun cleanupOrphanedTempFiles(dir: File, preTempFiles: Map<String, Long>) {
+        try {
+            listTempFiles(dir).forEach { f ->
+                val prevModified = preTempFiles[f.absolutePath]
+                if (prevModified == null || f.lastModified() > prevModified) {
+                    try {
+                        f.delete()
+                    } catch (_: Exception) {}
+                }
+            }
+        } catch (_: Exception) {}
     }
 
     private fun createDownloadNotificationChannel() {
@@ -309,7 +598,7 @@ class SongDownloader(private val context: Context) {
                 description = "Menampilkan progres dan status unduhan file lagu"
                 setShowBadge(false)
             }
-            val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            val manager = appContext.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
             manager.createNotificationChannel(channel)
         }
     }
@@ -321,8 +610,8 @@ class SongDownloader(private val context: Context) {
         ongoing: Boolean = false,
         isDone: Boolean = false
     ) {
-        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        val builder = NotificationCompat.Builder(context, DOWNLOAD_CHANNEL_ID)
+        val manager = appContext.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val builder = NotificationCompat.Builder(appContext, DOWNLOAD_CHANNEL_ID)
             .setContentTitle(title)
             .setContentText(text)
             .setOngoing(ongoing)
@@ -331,9 +620,9 @@ class SongDownloader(private val context: Context) {
         if (isDone) {
             builder.setSmallIcon(android.R.drawable.stat_sys_download_done)
             val contentIntent = PendingIntent.getActivity(
-                context,
+                appContext,
                 4,
-                Intent(context, MainActivity::class.java).apply {
+                Intent(appContext, MainActivity::class.java).apply {
                     flags = Intent.FLAG_ACTIVITY_SINGLE_TOP
                 },
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
@@ -351,6 +640,20 @@ class SongDownloader(private val context: Context) {
             builder.setProgress(0, 0, false)
         }
 
-        manager.notify(DOWNLOAD_NOTIFICATION_ID, builder.build())
+        val notificationId = if (ongoing) {
+            DOWNLOAD_NOTIFICATION_ID
+        } else {
+            statusNotificationIdGen.getAndIncrement()
+        }
+        try {
+            manager.notify(notificationId, builder.build())
+        } catch (_: Exception) {}
+    }
+
+    private fun cancelProgressNotification() {
+        try {
+            val manager = appContext.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            manager.cancel(DOWNLOAD_NOTIFICATION_ID)
+        } catch (_: Exception) {}
     }
 }

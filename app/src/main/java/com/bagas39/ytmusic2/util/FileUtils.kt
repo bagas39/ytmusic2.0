@@ -60,8 +60,17 @@ object FileUtils {
         return File(getLyricsDir(), "${audioFile.nameWithoutExtension}.lrc")
     }
 
+    fun findCompanionCoverFile(coversDir: File, baseName: String): File {
+        val candidates = listOf("webp", "jpg", "jpeg", "png")
+        for (ext in candidates) {
+            val candidate = File(coversDir, "$baseName.$ext")
+            if (candidate.exists()) return candidate
+        }
+        return File(coversDir, "$baseName.jpg")
+    }
+
     fun getCompanionCoverFile(audioFile: File): File {
-        return File(getCoversDir(), "${audioFile.nameWithoutExtension}.jpg")
+        return findCompanionCoverFile(getCoversDir(), audioFile.nameWithoutExtension)
     }
 
     fun deleteSongAndCompanions(audioFile: File): Boolean {
@@ -98,18 +107,51 @@ object FileUtils {
     }
 
     fun moveStrayThumbnailsToCoversDir() {
-        val downloadDir = getDownloadDir()
-        val coversDir = getCoversDir()
-        val imageFiles = downloadDir.listFiles { f -> f.isFile && isImage(f.name) } ?: return
+        moveStrayThumbnails(getDownloadDir(), getCoversDir())
+    }
+
+    internal fun moveStrayThumbnails(downloadDir: File, coversDir: File) {
+        if (!coversDir.exists()) coversDir.mkdirs()
+        val entries = downloadDir.listFiles() ?: return
+        val activeTempNames = entries.filter { f ->
+            if (!f.isFile) return@filter false
+            val lower = f.name.lowercase()
+            lower.endsWith(".part") ||
+                lower.endsWith(".ytdl") ||
+                lower.endsWith(".temp") ||
+                lower.contains(".temp.")
+        }.map { it.name }
+
+        val imageFiles = entries.filter { it.isFile && isImage(it.name) }
         for (img in imageFiles) {
+            val baseName = img.nameWithoutExtension
+            if (baseName.isNotEmpty() && activeTempNames.any { it.startsWith("$baseName.", ignoreCase = true) }) {
+                continue
+            }
+            val target = File(coversDir, img.name)
+            val tmp = File(coversDir, ".${img.name}.${System.nanoTime()}.tmp")
             try {
-                val target = File(coversDir, img.name)
-                if (target.exists()) target.delete()
-                if (!img.renameTo(target)) {
-                    img.copyTo(target, overwrite = true)
-                    img.delete()
+                if (!target.exists() && img.renameTo(target)) {
+                    continue
                 }
-            } catch (_: Exception) {}
+                img.copyTo(tmp, overwrite = true)
+                if (tmp.renameTo(target)) {
+                    img.delete()
+                } else if (target.exists()) {
+                    val backup = File(coversDir, ".${img.name}.${System.nanoTime()}.bak")
+                    if (target.renameTo(backup)) {
+                        if (tmp.renameTo(target)) {
+                            backup.delete()
+                            img.delete()
+                        } else {
+                            backup.renameTo(target)
+                        }
+                    }
+                }
+            } catch (_: Exception) {
+            } finally {
+                if (tmp.exists()) tmp.delete()
+            }
         }
     }
 
@@ -188,20 +230,8 @@ object FileUtils {
             return
         } catch (_: Exception) {}
 
-        try {
-            val contentUri = FileProvider.getUriForFile(activity, "${activity.packageName}.fileprovider", dir)
-            val fpIntent = Intent(Intent.ACTION_VIEW).apply {
-                setDataAndType(contentUri, DocumentsContract.Document.MIME_TYPE_DIR)
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            activity.startActivity(Intent.createChooser(fpIntent, "Buka folder unduhan"))
-            return
-        } catch (_: Exception) {}
-
-        val clipboard = activity.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-        val clip = ClipData.newPlainText("Download Path", path)
-        clipboard.setPrimaryClip(clip)
+        val clipboard = activity.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        clipboard?.setPrimaryClip(ClipData.newPlainText("Download Path", path))
 
         AlertDialog.Builder(activity)
             .setTitle("Lokasi Folder Unduhan")
