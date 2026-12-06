@@ -263,4 +263,123 @@ class ListeningStatsStoreTest {
         assertEquals("2m", ListeningStatsFormatter.formatCompactSeconds(120))
         assertEquals("1j 1m", ListeningStatsFormatter.formatCompactSeconds(3660))
     }
+
+    @Test
+    fun evaluateAutoDownloadCandidateEmitsAtMostOncePerPlaySessionAndResetsOnReplay() {
+        var nowMs = 1_700_400_000_000L
+        val store = ListeningStatsStore(clockMs = { nowMs })
+
+        repeat(3) {
+            store.onTrackStateChanged("Dan", "Sheila On 7", true, 0L, 200_000L, false, "vidDan")
+            nowMs += 8_000L
+            store.onPlaybackProgress(8_000L, 200_000L, false)
+            nowMs += 8_000L
+            assertNull(store.onPlaybackProgress(16_000L, 200_000L, false))
+            store.onPlaybackStopped(false)
+        }
+
+        store.onTrackStateChanged("Dan", "Sheila On 7", true, 0L, 200_000L, false, "vidDan")
+        nowMs += 8_000L
+        assertNull(store.onPlaybackProgress(8_000L, 200_000L, false))
+        nowMs += 8_000L
+        val firstEmission = store.onPlaybackProgress(16_000L, 200_000L, false)
+        assertNotNull(firstEmission)
+        assertEquals(4, firstEmission!!.playCount)
+
+        nowMs += 8_000L
+        assertNull(store.onPlaybackProgress(24_000L, 200_000L, false))
+        nowMs += 8_000L
+        assertNull(store.onPlaybackProgress(32_000L, 200_000L, false))
+        nowMs += 8_000L
+        assertNull(store.onTrackStateChanged("Dan", "Sheila On 7", true, 40_000L, 200_000L, false, "vidDan"))
+
+        nowMs += 8_000L
+        assertNull(store.onPlaybackProgress(185_000L, 200_000L, false))
+        nowMs += 3_000L
+        assertNull(store.onPlaybackProgress(1_000L, 200_000L, false))
+        nowMs += 8_000L
+        assertNull(store.onPlaybackProgress(9_000L, 200_000L, false))
+        nowMs += 8_000L
+        val replayEmission = store.onPlaybackProgress(17_000L, 200_000L, false)
+        assertNotNull(replayEmission)
+        assertEquals(5, replayEmission!!.playCount)
+
+        nowMs += 8_000L
+        assertNull(store.onPlaybackProgress(25_000L, 200_000L, false))
+    }
+
+    @Test
+    fun stalledBufferingDoesNotInflateListenDuration() {
+        var nowMs = 1_700_500_000_000L
+        val store = ListeningStatsStore(clockMs = { nowMs })
+
+        store.onTrackStateChanged("Buffer Song", "Artist B", true, 0L, 200_000L, false, "vidBuf")
+        nowMs += 8_000L
+        store.onPlaybackProgress(8_000L, 200_000L, false)
+
+        repeat(3) {
+            nowMs += 8_000L
+            store.onPlaybackProgress(8_000L, 200_000L, false)
+        }
+
+        nowMs += 8_000L
+        store.onPlaybackProgress(16_000L, 200_000L, false)
+        store.flush()
+
+        val summary = store.getSummary(StatsTimeWindow.ALL_TIME)
+        assertEquals(1, summary.totalPlays)
+        assertEquals(16_000L, summary.totalListenMs)
+    }
+
+    @Test
+    fun clearListeningHistoryPreservesActiveSessionTracking() {
+        var nowMs = 1_700_600_000_000L
+        val store = ListeningStatsStore(clockMs = { nowMs })
+
+        store.onTrackStateChanged("Active Song", "Artist C", true, 0L, 200_000L, false, "vidActive")
+        nowMs += 8_000L
+        store.onPlaybackProgress(8_000L, 200_000L, false)
+
+        store.clearListeningHistory(includeAdStats = false)
+        val cleared = store.getSummary(StatsTimeWindow.ALL_TIME)
+        assertEquals(0, cleared.totalPlays)
+        assertEquals(0L, cleared.totalListenMs)
+
+        nowMs += 8_000L
+        store.onPlaybackProgress(16_000L, 200_000L, false)
+        nowMs += 8_000L
+        store.onPlaybackProgress(24_000L, 200_000L, false)
+        store.flush()
+
+        assertEquals(1, store.getTrackPlayCount("Active Song", "Artist C"))
+        val after = store.getSummary(StatsTimeWindow.ALL_TIME)
+        assertEquals(1, after.totalPlays)
+        assertEquals(16_000L, after.totalListenMs)
+    }
+
+    @Test
+    fun clearListeningHistoryWhileStalledDoesNotCreditStalledTimeOnFlushUntilPositionAdvances() {
+        var nowMs = 1_700_700_000_000L
+        val store = ListeningStatsStore(clockMs = { nowMs })
+
+        store.onTrackStateChanged("Stalled Song", "Artist D", true, 0L, 200_000L, false, "vidStall")
+        nowMs += 8_000L
+        store.onPlaybackProgress(8_000L, 200_000L, false)
+        nowMs += 8_000L
+        store.onPlaybackProgress(8_000L, 200_000L, false)
+
+        store.clearListeningHistory(includeAdStats = false)
+
+        nowMs += 10_000L
+        store.flush()
+        val afterFlushWhileStalled = store.getSummary(StatsTimeWindow.ALL_TIME)
+        assertEquals(0, afterFlushWhileStalled.totalPlays)
+        assertEquals(0L, afterFlushWhileStalled.totalListenMs)
+
+        nowMs += 8_000L
+        store.onPlaybackProgress(16_000L, 200_000L, false)
+        store.flush()
+        val afterPositionAdvances = store.getSummary(StatsTimeWindow.ALL_TIME)
+        assertEquals(8_000L, afterPositionAdvances.totalListenMs)
+    }
 }

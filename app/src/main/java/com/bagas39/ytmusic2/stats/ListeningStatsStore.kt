@@ -25,7 +25,21 @@ class ListeningStatsStore(
         var sessionListenedMs: Long = 0L,
         var unflushedListenMs: Long = 0L,
         var playCounted: Boolean = false,
-        var attachedEventIndex: Int = -1
+        var attachedEventIndex: Int = -1,
+        var autoDownloadEvaluated: Boolean = false,
+        var isPositionStalled: Boolean = false
+    )
+
+    data class PersistSnapshot(
+        val smartAutoDownloadMode: SmartAutoDownloadMode,
+        val autoDownloadThreshold: Int,
+        val allTimeListenMs: Long,
+        val allTimePlayCount: Int,
+        val allTimeAdsSkipped: Int,
+        val allTimeAdSecondsSaved: Int,
+        val tracks: List<TrackStatEntry>,
+        val playEvents: List<PlayEventRecord>,
+        val adEvents: List<AdSkipEventRecord>
     )
 
     private val trackStats = linkedMapOf<String, TrackStatEntry>()
@@ -250,6 +264,13 @@ class ListeningStatsStore(
         }
     }
 
+    fun markAutoDownloadCheckedForSession(trackKey: String? = null) {
+        val session = activeSession ?: return
+        if (trackKey == null || session.trackKey == trackKey) {
+            session.autoDownloadEvaluated = true
+        }
+    }
+
     fun getTrackPlayCount(rawTitle: String, rawArtist: String): Int {
         val normalized = normalizeTrack(rawTitle, rawArtist) ?: return 0
         return trackStats[normalized.trackKey]?.playCount ?: 0
@@ -365,7 +386,15 @@ class ListeningStatsStore(
     }
 
     fun clearListeningHistory(includeAdStats: Boolean = false) {
-        activeSession = null
+        val now = clockMs()
+        activeSession?.let { session ->
+            session.sessionListenedMs = 0L
+            session.unflushedListenMs = 0L
+            session.playCounted = false
+            session.attachedEventIndex = -1
+            session.autoDownloadEvaluated = false
+            session.lastTickWallMs = now
+        }
         trackStats.clear()
         playEvents.clear()
         allTimeListenMs = 0L
@@ -378,54 +407,21 @@ class ListeningStatsStore(
         isDirty = true
     }
 
-    fun serialize(): String {
-        val sb = StringBuilder()
-        sb.append(SERIALIZATION_VERSION).append('\n')
-        sb.append("META\t")
-            .append(smartAutoDownloadMode.name).append('\t')
-            .append(autoDownloadThreshold).append('\t')
-            .append(allTimeListenMs).append('\t')
-            .append(allTimePlayCount).append('\t')
-            .append(allTimeAdsSkipped).append('\t')
-            .append(allTimeAdSecondsSaved)
-            .append('\n')
-
-        for (track in trackStats.values) {
-            sb.append("TRACK\t")
-                .append(escapeField(track.trackKey)).append('\t')
-                .append(escapeField(track.title)).append('\t')
-                .append(escapeField(track.artist)).append('\t')
-                .append(escapeField(track.lastVideoId)).append('\t')
-                .append(track.playCount).append('\t')
-                .append(track.totalListenMs).append('\t')
-                .append(track.lastPlayedAtMs).append('\t')
-                .append(track.autoDownloadDismissed).append('\t')
-                .append(track.lastAutoDownloadPromptAtMs)
-                .append('\n')
-        }
-
-        for (event in playEvents) {
-            sb.append("PLAY\t")
-                .append(escapeField(event.trackKey)).append('\t')
-                .append(escapeField(event.title)).append('\t')
-                .append(escapeField(event.artist)).append('\t')
-                .append(event.timestampMs).append('\t')
-                .append(event.listenMs).append('\t')
-                .append(event.countedPlay).append('\t')
-                .append(event.isOffline)
-                .append('\n')
-        }
-
-        for (ad in adEvents) {
-            sb.append("AD\t")
-                .append(ad.timestampMs).append('\t')
-                .append(ad.count).append('\t')
-                .append(ad.durationSeconds)
-                .append('\n')
-        }
-
-        return sb.toString()
+    fun captureSnapshot(): PersistSnapshot {
+        return PersistSnapshot(
+            smartAutoDownloadMode = smartAutoDownloadMode,
+            autoDownloadThreshold = autoDownloadThreshold,
+            allTimeListenMs = allTimeListenMs,
+            allTimePlayCount = allTimePlayCount,
+            allTimeAdsSkipped = allTimeAdsSkipped,
+            allTimeAdSecondsSaved = allTimeAdSecondsSaved,
+            tracks = trackStats.values.toList(),
+            playEvents = playEvents.toList(),
+            adEvents = adEvents.toList()
+        )
     }
+
+    fun serialize(): String = serializeSnapshot(captureSnapshot())
 
     fun restore(serialized: String?) {
         if (serialized.isNullOrBlank()) return
@@ -526,7 +522,7 @@ class ListeningStatsStore(
             prevPos >= (durationMs * REPLAY_END_RATIO).toLong() &&
             positionMs in 0L..REPLAY_START_MAX_MS
 
-        accumulateWallTime(session, now)
+        accumulateWallTime(session, now, positionMs = positionMs, isReplayLoop = isReplayLoop)
         if (!isReplayLoop) return false
 
         // Akhiri siklus putar sebelumnya lalu buka siklus baru untuk pemutaran berulang (repeat-one).
@@ -535,20 +531,45 @@ class ListeningStatsStore(
         session.unflushedListenMs = 0L
         session.playCounted = false
         session.attachedEventIndex = -1
+        session.autoDownloadEvaluated = false
+        session.isPositionStalled = false
         return true
     }
 
-    private fun accumulateWallTime(session: ActiveSession, now: Long) {
+    private fun accumulateWallTime(
+        session: ActiveSession,
+        now: Long,
+        positionMs: Long? = null,
+        isReplayLoop: Boolean = false
+    ) {
         if (!session.isPlaying) {
+            session.isPositionStalled = false
             session.lastTickWallMs = now
             return
         }
-        val rawElapsed = now - session.lastTickWallMs
-        if (rawElapsed > 0L) {
-            val delta = rawElapsed.coerceAtMost(MAX_SINGLE_TICK_DELTA_MS)
-            session.sessionListenedMs += delta
-            session.unflushedListenMs += delta
+        val positionAdvancedOrChanged = positionMs != null && (positionMs != session.lastPositionMs || isReplayLoop)
+        if (positionAdvancedOrChanged) {
+            session.isPositionStalled = false
         }
+        val rawElapsed = now - session.lastTickWallMs
+        if (rawElapsed <= 0L) {
+            session.lastTickWallMs = now
+            return
+        }
+        if (positionMs != null) {
+            if (!positionAdvancedOrChanged) {
+                session.isPositionStalled = true
+                session.lastTickWallMs = now
+                return
+            }
+        } else if (session.isPositionStalled) {
+            session.lastTickWallMs = now
+            return
+        }
+
+        val delta = rawElapsed.coerceAtMost(MAX_SINGLE_TICK_DELTA_MS)
+        session.sessionListenedMs += delta
+        session.unflushedListenMs += delta
         session.lastTickWallMs = now
     }
 
@@ -641,6 +662,7 @@ class ListeningStatsStore(
         session: ActiveSession,
         now: Long
     ): AutoDownloadCandidate? {
+        if (session.autoDownloadEvaluated) return null
         if (smartAutoDownloadMode == SmartAutoDownloadMode.OFF) return null
         if (session.isOffline || !session.playCounted) return null
 
@@ -655,6 +677,7 @@ class ListeningStatsStore(
             return null
         }
 
+        session.autoDownloadEvaluated = true
         return AutoDownloadCandidate(
             trackKey = track.trackKey,
             videoId = videoId,
@@ -789,20 +812,6 @@ class ListeningStatsStore(
         }
     }
 
-    private fun escapeField(raw: String): String {
-        val sb = StringBuilder(raw.length)
-        for (ch in raw) {
-            when (ch) {
-                '\\' -> sb.append("\\\\")
-                '\t' -> sb.append("\\t")
-                '\n' -> sb.append("\\n")
-                '\r' -> sb.append("\\r")
-                else -> sb.append(ch)
-            }
-        }
-        return sb.toString()
-    }
-
     private fun unescapeField(raw: String): String {
         if (!raw.contains('\\')) return raw
         val sb = StringBuilder(raw.length)
@@ -853,5 +862,68 @@ class ListeningStatsStore(
             "siap memutar",
             "tidak ada lagu yang diputar"
         )
+
+        fun serializeSnapshot(snapshot: PersistSnapshot): String {
+            val sb = StringBuilder()
+            sb.append(SERIALIZATION_VERSION).append('\n')
+            sb.append("META\t")
+                .append(snapshot.smartAutoDownloadMode.name).append('\t')
+                .append(snapshot.autoDownloadThreshold).append('\t')
+                .append(snapshot.allTimeListenMs).append('\t')
+                .append(snapshot.allTimePlayCount).append('\t')
+                .append(snapshot.allTimeAdsSkipped).append('\t')
+                .append(snapshot.allTimeAdSecondsSaved)
+                .append('\n')
+
+            for (track in snapshot.tracks) {
+                sb.append("TRACK\t")
+                    .append(escapeField(track.trackKey)).append('\t')
+                    .append(escapeField(track.title)).append('\t')
+                    .append(escapeField(track.artist)).append('\t')
+                    .append(escapeField(track.lastVideoId)).append('\t')
+                    .append(track.playCount).append('\t')
+                    .append(track.totalListenMs).append('\t')
+                    .append(track.lastPlayedAtMs).append('\t')
+                    .append(track.autoDownloadDismissed).append('\t')
+                    .append(track.lastAutoDownloadPromptAtMs)
+                    .append('\n')
+            }
+
+            for (event in snapshot.playEvents) {
+                sb.append("PLAY\t")
+                    .append(escapeField(event.trackKey)).append('\t')
+                    .append(escapeField(event.title)).append('\t')
+                    .append(escapeField(event.artist)).append('\t')
+                    .append(event.timestampMs).append('\t')
+                    .append(event.listenMs).append('\t')
+                    .append(event.countedPlay).append('\t')
+                    .append(event.isOffline)
+                    .append('\n')
+            }
+
+            for (ad in snapshot.adEvents) {
+                sb.append("AD\t")
+                    .append(ad.timestampMs).append('\t')
+                    .append(ad.count).append('\t')
+                    .append(ad.durationSeconds)
+                    .append('\n')
+            }
+
+            return sb.toString()
+        }
+
+        private fun escapeField(raw: String): String {
+            val sb = StringBuilder(raw.length)
+            for (ch in raw) {
+                when (ch) {
+                    '\\' -> sb.append("\\\\")
+                    '\t' -> sb.append("\\t")
+                    '\n' -> sb.append("\\n")
+                    '\r' -> sb.append("\\r")
+                    else -> sb.append(ch)
+                }
+            }
+            return sb.toString()
+        }
     }
 }

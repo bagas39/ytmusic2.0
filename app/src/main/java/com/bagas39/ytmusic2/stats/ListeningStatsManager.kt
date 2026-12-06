@@ -1,6 +1,9 @@
 package com.bagas39.ytmusic2.stats
 
 import android.content.Context
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 
 class ListeningStatsManager(context: Context) {
 
@@ -9,6 +12,11 @@ class ListeningStatsManager(context: Context) {
     private val legacyPrefs = appContext.getSharedPreferences(LEGACY_PREFS_NAME, Context.MODE_PRIVATE)
     private val store = ListeningStatsStore()
     private val lock = Any()
+    private val persistExecutor = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "ytm-stats-persist").apply { isDaemon = true }
+    }
+    private val pendingSnapshot = AtomicReference<ListeningStatsStore.PersistSnapshot?>(null)
+    private val persistScheduled = AtomicBoolean(false)
 
     var onAutoDownloadSuggested: ((candidate: AutoDownloadCandidate, mode: SmartAutoDownloadMode) -> Unit)? = null
 
@@ -122,10 +130,12 @@ class ListeningStatsManager(context: Context) {
         synchronized(lock) {
             val snapshot = store.recordAdsSkipped(count, durationSeconds)
             persistIfDirtyLocked()
-            legacyPrefs.edit()
-                .putInt(KEY_LEGACY_ADS_SKIPPED, snapshot.totalAdsSkipped)
-                .putInt(KEY_LEGACY_AD_SECONDS, snapshot.totalAdSecondsSaved)
-                .apply()
+            persistExecutor.execute {
+                legacyPrefs.edit()
+                    .putInt(KEY_LEGACY_ADS_SKIPPED, snapshot.totalAdsSkipped)
+                    .putInt(KEY_LEGACY_AD_SECONDS, snapshot.totalAdSecondsSaved)
+                    .apply()
+            }
             return snapshot
         }
     }
@@ -179,10 +189,12 @@ class ListeningStatsManager(context: Context) {
             store.clearListeningHistory(includeAdStats = includeAdStats)
             persistIfDirtyLocked()
             if (includeAdStats) {
-                legacyPrefs.edit()
-                    .putInt(KEY_LEGACY_ADS_SKIPPED, 0)
-                    .putInt(KEY_LEGACY_AD_SECONDS, 0)
-                    .apply()
+                persistExecutor.execute {
+                    legacyPrefs.edit()
+                        .putInt(KEY_LEGACY_ADS_SKIPPED, 0)
+                        .putInt(KEY_LEGACY_AD_SECONDS, 0)
+                        .apply()
+                }
             }
         }
     }
@@ -210,10 +222,33 @@ class ListeningStatsManager(context: Context) {
 
     private fun persistIfDirtyLocked() {
         if (!store.isDirty) return
-        statsPrefs.edit()
-            .putString(KEY_STATS_PAYLOAD, store.serialize())
-            .apply()
+        val snapshot = store.captureSnapshot()
         store.markPersisted()
+        pendingSnapshot.set(snapshot)
+        if (persistScheduled.compareAndSet(false, true)) {
+            persistExecutor.execute {
+                drainPendingSnapshots()
+            }
+        }
+    }
+
+    private fun drainPendingSnapshots() {
+        try {
+            while (true) {
+                val snapshot = pendingSnapshot.getAndSet(null) ?: break
+                val payload = ListeningStatsStore.serializeSnapshot(snapshot)
+                statsPrefs.edit()
+                    .putString(KEY_STATS_PAYLOAD, payload)
+                    .apply()
+            }
+        } finally {
+            persistScheduled.set(false)
+            if (pendingSnapshot.get() != null && persistScheduled.compareAndSet(false, true)) {
+                persistExecutor.execute {
+                    drainPendingSnapshots()
+                }
+            }
+        }
     }
 
     companion object {
