@@ -68,35 +68,38 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
+        val isMediaKey = when (event.keyCode) {
+            android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,
+            android.view.KeyEvent.KEYCODE_HEADSETHOOK,
+            android.view.KeyEvent.KEYCODE_MEDIA_PAUSE,
+            android.view.KeyEvent.KEYCODE_MEDIA_PLAY,
+            android.view.KeyEvent.KEYCODE_MEDIA_STOP,
+            android.view.KeyEvent.KEYCODE_MEDIA_NEXT,
+            android.view.KeyEvent.KEYCODE_MEDIA_FAST_FORWARD,
+            android.view.KeyEvent.KEYCODE_MEDIA_PREVIOUS,
+            android.view.KeyEvent.KEYCODE_MEDIA_REWIND -> true
+            else -> false
+        }
+        if (isMediaKey) {
+            // Only act on initial press; consume repeats and ACTION_UP so WebView does not double-trigger.
+            if (event.action == android.view.KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+                when (event.keyCode) {
+                    android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,
+                    android.view.KeyEvent.KEYCODE_HEADSETHOOK -> coordinator.handlePlayPause()
+                    android.view.KeyEvent.KEYCODE_MEDIA_PAUSE,
+                    android.view.KeyEvent.KEYCODE_MEDIA_STOP -> coordinator.handlePause()
+                    android.view.KeyEvent.KEYCODE_MEDIA_PLAY -> coordinator.handlePlay()
+                    android.view.KeyEvent.KEYCODE_MEDIA_NEXT,
+                    android.view.KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> coordinator.handleNext()
+                    android.view.KeyEvent.KEYCODE_MEDIA_PREVIOUS,
+                    android.view.KeyEvent.KEYCODE_MEDIA_REWIND -> coordinator.handlePrevious()
+                }
+            }
+            return true
+        }
+
         if (event.action == android.view.KeyEvent.ACTION_DOWN) {
             when (event.keyCode) {
-                android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,
-                android.view.KeyEvent.KEYCODE_HEADSETHOOK -> {
-                    coordinator.handlePlayPause()
-                    return true
-                }
-                android.view.KeyEvent.KEYCODE_MEDIA_PAUSE -> {
-                    coordinator.handlePause()
-                    return true
-                }
-                android.view.KeyEvent.KEYCODE_MEDIA_PLAY -> {
-                    coordinator.handlePlay()
-                    return true
-                }
-                android.view.KeyEvent.KEYCODE_MEDIA_STOP -> {
-                    coordinator.handlePause()
-                    return true
-                }
-                android.view.KeyEvent.KEYCODE_MEDIA_NEXT,
-                android.view.KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> {
-                    coordinator.handleNext()
-                    return true
-                }
-                android.view.KeyEvent.KEYCODE_MEDIA_PREVIOUS,
-                android.view.KeyEvent.KEYCODE_MEDIA_REWIND -> {
-                    coordinator.handlePrevious()
-                    return true
-                }
                 android.view.KeyEvent.KEYCODE_MENU,
                 android.view.KeyEvent.KEYCODE_MEDIA_TOP_MENU -> {
                     val dock = findViewById<android.view.View>(R.id.composeControlDock)

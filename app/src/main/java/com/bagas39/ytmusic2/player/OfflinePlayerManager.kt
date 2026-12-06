@@ -11,13 +11,17 @@ class OfflinePlayerManager {
 
     var onTrackPrepared: ((file: File, index: Int, total: Int, durationMs: Int) -> Unit)? = null
     var onMediaPlayerPrepared: ((mediaPlayer: MediaPlayer) -> Unit)? = null
+    var onBeforeMediaPlayerRelease: (() -> Unit)? = null
     var onPlaybackStateChanged: ((isPlaying: Boolean) -> Unit)? = null
     var onProgressTick: ((currentMs: Int, totalMs: Int) -> Unit)? = null
+    var onTrackPositionReset: ((positionMs: Long) -> Unit)? = null
     var onPlayerStopped: (() -> Unit)? = null
     var onError: ((message: String) -> Unit)? = null
     var onModesChanged: ((isShuffle: Boolean, repeatMode: RepeatMode) -> Unit)? = null
 
     private var mediaPlayer: MediaPlayer? = null
+    private var isPrepared: Boolean = false
+    private var pendingPauseBeforePrepared: Boolean = false
     private var originalPlaylist: List<File> = emptyList()
     private var playlist: List<File> = emptyList()
     var currentIndex: Int = -1
@@ -40,7 +44,7 @@ class OfflinePlayerManager {
         get() = mediaPlayer != null && currentIndex >= 0
 
     val isPlaying: Boolean
-        get() = try {
+        get() = isPrepared && try {
             mediaPlayer?.isPlaying == true
         } catch (_: Exception) {
             false
@@ -50,22 +54,46 @@ class OfflinePlayerManager {
         get() = playlist.getOrNull(currentIndex)
 
     val currentDurationMs: Long
-        get() = try {
-            mediaPlayer?.duration?.toLong()?.coerceAtLeast(0L) ?: 0L
-        } catch (_: Exception) {
+        get() = if (!isPrepared) {
             0L
+        } else {
+            try {
+                mediaPlayer?.duration?.toLong()?.coerceAtLeast(0L) ?: 0L
+            } catch (_: Exception) {
+                0L
+            }
         }
 
     val currentPositionMs: Long
-        get() = try {
-            mediaPlayer?.currentPosition?.toLong()?.coerceAtLeast(0L) ?: 0L
-        } catch (_: Exception) {
+        get() = if (!isPrepared) {
             0L
+        } else {
+            try {
+                mediaPlayer?.currentPosition?.toLong()?.coerceAtLeast(0L) ?: 0L
+            } catch (_: Exception) {
+                0L
+            }
         }
 
     fun setPlaylist(files: List<File>) {
+        if (!isShuffle || playlist.isEmpty()) {
+            originalPlaylist = files
+            syncPlaylistOrder(preserveCurrentSong = true)
+            return
+        }
+
+        val currentFile = currentSong
         originalPlaylist = files
-        syncPlaylistOrder(preserveCurrentSong = true)
+        val incomingByPath = files.associateBy { it.absolutePath }
+        val surviving = playlist.mapNotNull { incomingByPath[it.absolutePath] }
+        val survivingPaths = surviving.mapTo(HashSet()) { it.absolutePath }
+        val added = files.filter { it.absolutePath !in survivingPaths }
+        playlist = surviving + added
+        currentIndex = if (currentFile != null) {
+            playlist.indexOfFirst { it.absolutePath == currentFile.absolutePath }
+        } else {
+            -1
+        }
     }
 
     fun toggleShuffle(): Boolean {
@@ -123,6 +151,7 @@ class OfflinePlayerManager {
 
     fun playSongAtIndex(index: Int, newPlaylist: List<File>? = null) {
         if (newPlaylist != null) {
+            if (newPlaylist.isEmpty() || (!isShuffle && index !in newPlaylist.indices)) return
             originalPlaylist = newPlaylist
             if (isShuffle) {
                 val targetFile = newPlaylist.getOrNull(index)
@@ -139,6 +168,7 @@ class OfflinePlayerManager {
                 currentIndex = index
             }
         } else {
+            if (playlist.isEmpty() || index !in playlist.indices) return
             currentIndex = index
         }
 
@@ -147,27 +177,40 @@ class OfflinePlayerManager {
         val file = playlist[currentIndex]
 
         stopSeekUpdater()
-        try {
-            mediaPlayer?.stop()
-            mediaPlayer?.release()
-        } catch (_: Exception) {}
+        isUserTrackingSeekBar = false
+        isPrepared = false
+        pendingPauseBeforePrepared = false
+        val previousPlayer = mediaPlayer
         mediaPlayer = null
+        releasePlayerInstance(previousPlayer)
 
         try {
-            mediaPlayer = MediaPlayer().apply {
+            val mpInstance = MediaPlayer()
+            mediaPlayer = mpInstance
+            mpInstance.apply {
                 setDataSource(file.absolutePath)
                 setOnPreparedListener { mp ->
+                    if (mp !== mediaPlayer) return@setOnPreparedListener
+                    isPrepared = true
                     val duration = mp.duration
-                    mp.start()
                     onMediaPlayerPrepared?.invoke(mp)
-                    startSeekUpdater()
-                    onTrackPrepared?.invoke(file, currentIndex, playlist.size, duration)
-                    onPlaybackStateChanged?.invoke(true)
+                    if (pendingPauseBeforePrepared) {
+                        pendingPauseBeforePrepared = false
+                        onTrackPrepared?.invoke(file, currentIndex, playlist.size, duration)
+                        onPlaybackStateChanged?.invoke(false)
+                    } else {
+                        mp.start()
+                        startSeekUpdater()
+                        onTrackPrepared?.invoke(file, currentIndex, playlist.size, duration)
+                        onPlaybackStateChanged?.invoke(true)
+                    }
                 }
-                setOnCompletionListener {
+                setOnCompletionListener { mp ->
+                    if (mp !== mediaPlayer) return@setOnCompletionListener
                     handleTrackCompletion()
                 }
-                setOnErrorListener { _, what, extra ->
+                setOnErrorListener { mp, what, extra ->
+                    if (mp !== mediaPlayer) return@setOnErrorListener true
                     val msg = "Gagal memutar audio offline ($what, $extra)"
                     onError?.invoke(msg)
                     stop()
@@ -190,11 +233,19 @@ class OfflinePlayerManager {
 
         when (repeatMode) {
             RepeatMode.ONE -> {
-                seekTo(0)
-                try {
-                    mediaPlayer?.start()
-                    onPlaybackStateChanged?.invoke(true)
-                } catch (_: Exception) {
+                val mp = mediaPlayer
+                if (isPrepared && mp != null) {
+                    try {
+                        mp.seekTo(0)
+                        onProgressTick?.invoke(0, mp.duration)
+                        onTrackPositionReset?.invoke(0L)
+                        mp.start()
+                        startSeekUpdater()
+                        onPlaybackStateChanged?.invoke(true)
+                    } catch (_: Exception) {
+                        playSongAtIndex(currentIndex)
+                    }
+                } else {
                     playSongAtIndex(currentIndex)
                 }
             }
@@ -215,12 +266,18 @@ class OfflinePlayerManager {
 
     fun togglePlayPause() {
         val mp = mediaPlayer ?: return
+        if (!isPrepared) {
+            pendingPauseBeforePrepared = !pendingPauseBeforePrepared
+            return
+        }
         try {
             if (mp.isPlaying) {
                 mp.pause()
+                stopSeekUpdater()
                 onPlaybackStateChanged?.invoke(false)
             } else {
                 mp.start()
+                startSeekUpdater()
                 onPlaybackStateChanged?.invoke(true)
             }
         } catch (e: Exception) {
@@ -230,9 +287,14 @@ class OfflinePlayerManager {
 
     fun pause() {
         val mp = mediaPlayer ?: return
+        if (!isPrepared) {
+            pendingPauseBeforePrepared = true
+            return
+        }
         try {
             if (mp.isPlaying) {
                 mp.pause()
+                stopSeekUpdater()
                 onPlaybackStateChanged?.invoke(false)
             }
         } catch (e: Exception) {
@@ -242,9 +304,14 @@ class OfflinePlayerManager {
 
     fun resume() {
         val mp = mediaPlayer ?: return
+        if (!isPrepared) {
+            pendingPauseBeforePrepared = false
+            return
+        }
         try {
             if (!mp.isPlaying) {
                 mp.start()
+                startSeekUpdater()
                 onPlaybackStateChanged?.invoke(true)
             }
         } catch (e: Exception) {
@@ -265,12 +332,17 @@ class OfflinePlayerManager {
     fun playPrevious() {
         if (playlist.isEmpty()) return
         val mp = mediaPlayer
-        val pos = try { mp?.currentPosition ?: 0 } catch (_: Exception) { 0 }
+        val pos = if (isPrepared && mp != null) {
+            try { mp.currentPosition } catch (_: Exception) { 0 }
+        } else {
+            0
+        }
         // Jika sudah berjalan > 3 detik, ulang lagu dari awal seperti pemutar musik standar
-        if (mp != null && pos > 3000) {
+        if (isPrepared && mp != null && pos > 3000) {
             try {
                 mp.seekTo(0)
                 onProgressTick?.invoke(0, mp.duration)
+                onTrackPositionReset?.invoke(0L)
             } catch (_: Exception) {}
             return
         }
@@ -279,8 +351,10 @@ class OfflinePlayerManager {
     }
 
     fun seekTo(positionMs: Int) {
+        val mp = mediaPlayer
+        if (!isPrepared || mp == null) return
         try {
-            mediaPlayer?.seekTo(positionMs)
+            mp.seekTo(positionMs.coerceAtLeast(0))
         } catch (_: Exception) {}
     }
 
@@ -294,17 +368,29 @@ class OfflinePlayerManager {
 
     fun stop() {
         stopSeekUpdater()
-        try {
-            mediaPlayer?.stop()
-            mediaPlayer?.release()
-        } catch (_: Exception) {}
+        isUserTrackingSeekBar = false
+        isPrepared = false
+        pendingPauseBeforePrepared = false
+        val previousPlayer = mediaPlayer
         mediaPlayer = null
+        releasePlayerInstance(previousPlayer)
         currentIndex = -1
         onPlayerStopped?.invoke()
     }
 
     fun release() {
         stop()
+    }
+
+    private fun releasePlayerInstance(mp: MediaPlayer?) {
+        if (mp == null) return
+        onBeforeMediaPlayerRelease?.invoke()
+        try {
+            mp.stop()
+        } catch (_: Exception) {}
+        try {
+            mp.release()
+        } catch (_: Exception) {}
     }
 
     private var lastProgressLogMs: Long = 0L
@@ -314,7 +400,7 @@ class OfflinePlayerManager {
         seekRunnable = object : Runnable {
             override fun run() {
                 val mp = mediaPlayer
-                if (mp != null && isOfflineActive) {
+                if (mp != null && isOfflineActive && isPrepared) {
                     try {
                         if (mp.isPlaying && !isUserTrackingSeekBar) {
                             val pos = mp.currentPosition

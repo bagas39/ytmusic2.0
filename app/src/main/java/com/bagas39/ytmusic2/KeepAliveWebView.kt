@@ -6,6 +6,7 @@ import android.view.ActionMode
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewGroup
 import android.webkit.WebView
 
 class KeepAliveWebView @JvmOverloads constructor(
@@ -15,6 +16,7 @@ class KeepAliveWebView @JvmOverloads constructor(
 ) : WebView(context, attrs, defStyleAttr) {
 
     var onWindowFocusChange: ((Boolean) -> Unit)? = null
+    @Volatile var allowVisibilitySuppression: Boolean = false
     private var pendingDockFocusCheck: Runnable? = null
 
     init {
@@ -145,13 +147,25 @@ class KeepAliveWebView @JvmOverloads constructor(
         return super.onTouchEvent(event)
     }
 
+    fun destroySafely() {
+        cancelPendingDockFocusCheck()
+        allowVisibilitySuppression = true
+        try {
+            onPause()
+            stopLoading()
+            removeJavascriptInterface("AndroidBridge")
+            (parent as? ViewGroup)?.removeView(this)
+        } catch (_: Exception) {}
+        destroy()
+    }
+
     override fun onWindowVisibilityChanged(visibility: Int) {
         // Paksa WebView selalu menerima status VISIBLE agar pemutaran tidak ditangguhkan
-        super.onWindowVisibilityChanged(View.VISIBLE)
+        super.onWindowVisibilityChanged(if (allowVisibilitySuppression) visibility else View.VISIBLE)
     }
 
     override fun dispatchWindowVisibilityChanged(visibility: Int) {
-        super.dispatchWindowVisibilityChanged(View.VISIBLE)
+        super.dispatchWindowVisibilityChanged(if (allowVisibilitySuppression) visibility else View.VISIBLE)
     }
 
     override fun onWindowFocusChanged(hasWindowFocus: Boolean) {

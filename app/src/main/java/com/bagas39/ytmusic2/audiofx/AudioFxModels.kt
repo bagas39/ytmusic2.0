@@ -1,6 +1,7 @@
 package com.bagas39.ytmusic2.audiofx
 
 import kotlin.math.abs
+import kotlin.math.ln
 import kotlin.math.roundToInt
 
 enum class SpeedPreset(
@@ -117,6 +118,25 @@ data class AudioFxState(
         get() = abs(effectivePitch - effectiveSpeed) > 0.02f ||
             (abs(effectivePitch - 1.0f) <= 0.01f && speedPreset.preservesPitchInWeb)
 
+    val hasCustomBandsActive: Boolean
+        get() = List(BAND_COUNT) { idx ->
+            (customBandGainsDb.getOrNull(idx) ?: 0f).coerceIn(MIN_EQ_DB, MAX_EQ_DB)
+        }.any { abs(it) > 0.05f }
+
+    val isCustom: Boolean
+        get() = equalizerPreset == EqualizerPreset.CUSTOM && hasCustomBandsActive
+
+    fun normalized(): AudioFxState {
+        return if (equalizerPreset == EqualizerPreset.CUSTOM && !hasCustomBandsActive) {
+            copy(
+                equalizerPreset = EqualizerPreset.FLAT,
+                customBandGainsDb = List(BAND_COUNT) { 0f }
+            )
+        } else {
+            this
+        }
+    }
+
     fun bassBoostDbForWeb(): Float = (clampedBassBoost / MAX_BASS_BOOST.toFloat()) * MAX_WEB_BASS_DB
 
     companion object {
@@ -138,14 +158,15 @@ data class AudioFxState(
             return mb.toShort()
         }
 
-        // Maps an arbitrary hardware EQ band center frequency to the closest canonical 5-band gain.
+        // Maps an arbitrary hardware EQ band center frequency to the closest canonical band in log-frequency space.
         fun gainDbForCenterFreqHz(centerFreqHz: Int, canonicalGainsDb: List<Float>): Float {
             val freqs = EqualizerPreset.CANONICAL_FREQUENCIES_HZ
             if (canonicalGainsDb.isEmpty()) return 0f
+            val targetLog = ln(centerFreqHz.coerceAtLeast(1).toDouble())
             var bestIdx = 0
-            var bestDist = Int.MAX_VALUE
+            var bestDist = Double.MAX_VALUE
             for (i in freqs.indices) {
-                val dist = abs(centerFreqHz - freqs[i])
+                val dist = abs(targetLog - ln(freqs[i].toDouble()))
                 if (dist < bestDist) {
                     bestDist = dist
                     bestIdx = i

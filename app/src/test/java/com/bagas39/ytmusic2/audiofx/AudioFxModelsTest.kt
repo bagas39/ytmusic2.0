@@ -117,4 +117,40 @@ class AudioFxModelsTest {
         assertEquals(listOf(0f, 0f, 0f, 0f, 0f), AudioFxState.deserializeBandGains(null))
         assertEquals(listOf(2f, 0f, 0f, 0f, 0f), AudioFxState.deserializeBandGains("2.0,invalid"))
     }
+
+    @Test
+    fun gainDbForCenterFreqHzUsesLogarithmicOctaveDistance() {
+        val gains = listOf(1f, 2f, 3f, 4f, 5f)
+
+        assertEquals(3f, AudioFxState.gainDbForCenterFreqHz(500, gains), 0.001f)
+        assertEquals(4f, AudioFxState.gainDbForCenterFreqHz(2000, gains), 0.001f)
+        assertEquals(5f, AudioFxState.gainDbForCenterFreqHz(8000, gains), 0.001f)
+    }
+
+    @Test
+    fun normalizedResetsZeroedCustomEqualizerToFlatAndPreservesNonZeroCustom() {
+        val zeroedCustom = AudioFxState(
+            equalizerPreset = EqualizerPreset.CUSTOM,
+            customBandGainsDb = listOf(0f, 0f, 0f, 0f, 0f)
+        ).normalized()
+        assertEquals(EqualizerPreset.FLAT, zeroedCustom.equalizerPreset)
+        assertEquals(listOf(0f, 0f, 0f, 0f, 0f), zeroedCustom.customBandGainsDb)
+
+        val nearZeroCustom = AudioFxState(
+            equalizerPreset = EqualizerPreset.CUSTOM,
+            customBandGainsDb = listOf(0.04f, -0.04f, 0.01f, 0f, -0.03f)
+        ).normalized()
+        assertEquals(EqualizerPreset.FLAT, nearZeroCustom.equalizerPreset)
+        assertEquals(listOf(0f, 0f, 0f, 0f, 0f), nearZeroCustom.customBandGainsDb)
+
+        val activeCustom = AudioFxState(
+            equalizerPreset = EqualizerPreset.CUSTOM,
+            customBandGainsDb = listOf(0f, 0f, 2.5f, 0f, 0f)
+        ).normalized()
+        assertEquals(EqualizerPreset.CUSTOM, activeCustom.equalizerPreset)
+        assertEquals(listOf(0f, 0f, 2.5f, 0f, 0f), activeCustom.customBandGainsDb)
+
+        val bassPreset = AudioFxState(equalizerPreset = EqualizerPreset.BASS_BOOST).normalized()
+        assertEquals(EqualizerPreset.BASS_BOOST, bassPreset.equalizerPreset)
+    }
 }

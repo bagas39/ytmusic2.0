@@ -77,7 +77,7 @@ class AudioFxManager(
             state.copy(
                 equalizerPreset = preset,
                 customBandGainsDb = gains
-            )
+            ).normalized()
         )
     }
 
@@ -89,7 +89,7 @@ class AudioFxManager(
             state.copy(
                 equalizerPreset = EqualizerPreset.CUSTOM,
                 customBandGainsDb = updated
-            )
+            ).normalized()
         )
     }
 
@@ -108,11 +108,18 @@ class AudioFxManager(
         } catch (_: Exception) {
             -1
         }
-        if (sessionId > 0 && sessionId != attachedSessionId) {
+        if (sessionId <= 0) {
+            releaseNativeEffects()
+            attachedSessionId = 0
+        } else if (sessionId != attachedSessionId) {
             releaseNativeEffects()
             attachedSessionId = sessionId
         }
         applyToAttachedMediaPlayer()
+    }
+
+    fun syncOfflinePlaybackParams() {
+        attachedMediaPlayerRef?.get()?.let { applyPlaybackParams(it) }
     }
 
     fun detachOfflineEffects() {
@@ -130,11 +137,12 @@ class AudioFxManager(
     }
 
     private fun updateState(newState: AudioFxState) {
-        state = newState
-        persistState(newState)
+        val normalizedState = newState.normalized()
+        state = normalizedState
+        persistState(normalizedState)
         applyToAttachedMediaPlayer()
         applyToWebView()
-        onStateChanged?.invoke(newState)
+        onStateChanged?.invoke(normalizedState)
     }
 
     private fun applyToAttachedMediaPlayer() {
@@ -159,6 +167,7 @@ class AudioFxManager(
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return
         try {
             val wasPlaying = mp.isPlaying
+            if (!wasPlaying) return
             val params = mp.playbackParams
             val targetSpeed = state.effectiveSpeed
             val targetPitch = state.effectivePitch
@@ -170,10 +179,6 @@ class AudioFxManager(
             params.speed = targetSpeed
             params.pitch = targetPitch
             mp.playbackParams = params
-            // Pada beberapa ROM Android, setPlaybackParams otomatis memicu start() meski lagu sedang dijeda
-            if (!wasPlaying && mp.isPlaying) {
-                mp.pause()
-            }
         } catch (e: Exception) {
             Log.w(TAG, "PlaybackParams tidak didukung pada stream ini: ${e.message}")
         }
@@ -187,7 +192,7 @@ class AudioFxManager(
                 Log.w(TAG, "Gagal init BassBoost: ${e.message}")
             }
         }
-        if (equalizer == null && state.effectiveBandGainsDb.any { kotlin.math.abs(it) > 0.05f }) {
+        if (equalizer == null && state.effectiveDspBandGainsDb.any { kotlin.math.abs(it) > 0.05f }) {
             try {
                 equalizer = Equalizer(0, sessionId)
             } catch (e: Exception) {
@@ -496,7 +501,7 @@ class AudioFxManager(
             equalizerPreset = eqPreset,
             customBandGainsDb = customBands,
             volumeNormalizerEnabled = normalizer
-        )
+        ).normalized()
     }
 
     private fun persistState(fx: AudioFxState) {

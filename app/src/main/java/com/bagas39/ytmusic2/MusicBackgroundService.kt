@@ -37,6 +37,8 @@ class MusicBackgroundService : Service() {
     private var currentTitle: String = "YouTube Music"
     private var currentArtist: String = "Memutar di latar belakang"
     private var isPlaying: Boolean = false
+    @Volatile private var currentPlaybackSpeed: Float = 1.0f
+    @Volatile private var isDestroyed: Boolean = false
     private var currentDurationMs: Long = 0L
     private var currentPositionMs: Long = 0L
     private var currentArtworkUrl: String = ""
@@ -53,6 +55,7 @@ class MusicBackgroundService : Service() {
                 controlCallback?.invoke(ACTION_PAUSE)
                 if (isPlaying) {
                     isPlaying = false
+                    releaseWakeLock()
                     updateMediaSessionState()
                     refreshNotification()
                 }
@@ -77,6 +80,7 @@ class MusicBackgroundService : Service() {
         const val EXTRA_DURATION_MS = "extra_duration_ms"
         const val EXTRA_POSITION_MS = "extra_position_ms"
         const val EXTRA_ARTWORK_SOURCE = "extra_artwork_source"
+        const val EXTRA_PLAYBACK_SPEED = "extra_playback_speed"
 
         var controlCallback: ((String) -> Unit)? = null
         var seekCallback: ((Long) -> Unit)? = null
@@ -87,7 +91,6 @@ class MusicBackgroundService : Service() {
         defaultArtworkBitmap = BitmapFactory.decodeResource(resources, R.mipmap.ic_launcher)?.let { sanitizeBitmap(it) }
         createNotificationChannel()
         initMediaSession()
-        acquireWakeLock()
         registerNoisyReceiver()
     }
 
@@ -106,14 +109,17 @@ class MusicBackgroundService : Service() {
             setMediaButtonReceiver(pendingMediaButton)
             setCallback(object : MediaSessionCompat.Callback() {
                 override fun onPlay() {
+                    val cb = controlCallback ?: return
                     isPlaying = true
+                    acquireWakeLock()
                     updateMediaSessionState()
                     refreshNotification()
-                    controlCallback?.invoke(ACTION_PLAY)
+                    cb.invoke(ACTION_PLAY)
                 }
 
                 override fun onPause() {
                     isPlaying = false
+                    releaseWakeLock()
                     updateMediaSessionState()
                     refreshNotification()
                     controlCallback?.invoke(ACTION_PAUSE)
@@ -129,6 +135,7 @@ class MusicBackgroundService : Service() {
 
                 override fun onStop() {
                     isPlaying = false
+                    releaseWakeLock()
                     updateMediaSessionState()
                     refreshNotification()
                     controlCallback?.invoke(ACTION_PAUSE)
@@ -147,28 +154,40 @@ class MusicBackgroundService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent != null) {
-            MediaButtonReceiver.handleIntent(mediaSession, intent)
+        if (intent == null || (controlCallback == null && intent.action != ACTION_UPDATE_SONG)) {
+            stopSelf()
+            return START_NOT_STICKY
         }
 
-        val action = intent?.action
+        MediaButtonReceiver.handleIntent(mediaSession, intent)
+
+        val action = intent.action
         when (action) {
             ACTION_PREV -> controlCallback?.invoke(ACTION_PREV)
             ACTION_NEXT -> controlCallback?.invoke(ACTION_NEXT)
             ACTION_PLAY -> {
-                isPlaying = true
-                updateMediaSessionState()
-                controlCallback?.invoke(ACTION_PLAY)
+                val cb = controlCallback
+                if (cb != null) {
+                    isPlaying = true
+                    acquireWakeLock()
+                    updateMediaSessionState()
+                    cb.invoke(ACTION_PLAY)
+                }
             }
             ACTION_PAUSE -> {
                 isPlaying = false
+                releaseWakeLock()
                 updateMediaSessionState()
                 controlCallback?.invoke(ACTION_PAUSE)
             }
             ACTION_PLAY_PAUSE -> {
-                isPlaying = !isPlaying
-                updateMediaSessionState()
-                controlCallback?.invoke(ACTION_PLAY_PAUSE)
+                val cb = controlCallback
+                if (cb != null) {
+                    isPlaying = !isPlaying
+                    if (isPlaying) acquireWakeLock() else releaseWakeLock()
+                    updateMediaSessionState()
+                    cb.invoke(ACTION_PLAY_PAUSE)
+                }
             }
             ACTION_UPDATE_SONG -> {
                 val title = intent.getStringExtra(EXTRA_TITLE)
@@ -177,15 +196,22 @@ class MusicBackgroundService : Service() {
                 val durationMs = intent.getLongExtra(EXTRA_DURATION_MS, currentDurationMs)
                 val positionMs = intent.getLongExtra(EXTRA_POSITION_MS, currentPositionMs)
                 val artworkSource = intent.getStringExtra(EXTRA_ARTWORK_SOURCE).orEmpty()
+                val speed = intent.getFloatExtra(EXTRA_PLAYBACK_SPEED, currentPlaybackSpeed)
 
                 if (!title.isNullOrEmpty()) currentTitle = title
                 if (!artist.isNullOrEmpty()) currentArtist = artist
                 isPlaying = playing
+                if (speed.isFinite()) {
+                    currentPlaybackSpeed = speed.coerceIn(0.5f, 2.0f)
+                }
                 currentDurationMs = durationMs.coerceAtLeast(0L)
                 currentPositionMs = positionMs.coerceAtLeast(0L)
 
+                if (isPlaying) acquireWakeLock() else releaseWakeLock()
+
                 if (artworkSource != currentArtworkUrl) {
                     currentArtworkUrl = artworkSource
+                    currentArtworkBitmap = null
                     loadArtworkAsync(artworkSource)
                 }
                 updateMediaSessionState()
@@ -193,16 +219,22 @@ class MusicBackgroundService : Service() {
         }
 
         val notification = buildNotification()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(
-                NOTIFICATION_ID,
-                notification,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
-            )
-        } else {
-            startForeground(NOTIFICATION_ID, notification)
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(
+                    NOTIFICATION_ID,
+                    notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+                )
+            } else {
+                startForeground(NOTIFICATION_ID, notification)
+            }
+        } catch (_: Exception) {
+            releaseWakeLock()
+            stopSelf()
+            return START_NOT_STICKY
         }
-        return START_STICKY
+        return START_NOT_STICKY
     }
 
     private fun updateMediaSessionState() {
@@ -243,7 +275,7 @@ class MusicBackgroundService : Service() {
             .setState(
                 playbackState,
                 currentPositionMs,
-                if (isPlaying) 1.0f else 0.0f,
+                if (isPlaying) currentPlaybackSpeed else 0.0f,
                 SystemClock.elapsedRealtime()
             )
         mediaSession.setPlaybackState(stateBuilder.build())
@@ -258,6 +290,8 @@ class MusicBackgroundService : Service() {
         }
 
         artworkExecutor.execute {
+            if (isDestroyed) return@execute
+
             val bitmap: Bitmap? = try {
                 if (source.startsWith("http://") || source.startsWith("https://")) {
                     val conn = (URL(source).openConnection() as HttpURLConnection).apply {
@@ -266,8 +300,11 @@ class MusicBackgroundService : Service() {
                         doInput = true
                         connect()
                     }
-                    conn.inputStream.use { stream ->
-                        BitmapFactory.decodeStream(stream)
+                    try {
+                        val bytes = conn.inputStream.use { it.readBytes() }
+                        decodeSampledBitmap(bytes, 512)
+                    } finally {
+                        conn.disconnect()
                     }
                 } else {
                     val retriever = MediaMetadataRetriever()
@@ -275,7 +312,7 @@ class MusicBackgroundService : Service() {
                         retriever.setDataSource(source)
                         val embedded = retriever.embeddedPicture
                         if (embedded != null) {
-                            BitmapFactory.decodeByteArray(embedded, 0, embedded.size)
+                            decodeSampledBitmap(embedded, 512)
                         } else {
                             null
                         }
@@ -292,19 +329,53 @@ class MusicBackgroundService : Service() {
             val sanitized = bitmap?.let { sanitizeBitmap(it) }
 
             mainHandler.post {
+                if (isDestroyed) {
+                    if (sanitized != null && !sanitized.isRecycled) sanitized.recycle()
+                    return@post
+                }
                 if (source == currentArtworkUrl) {
-                    currentArtworkBitmap = sanitized
+                    if (sanitized == null) {
+                        currentArtworkUrl = ""
+                        currentArtworkBitmap = null
+                    } else {
+                        currentArtworkBitmap = sanitized
+                    }
                     updateMediaSessionState()
                     refreshNotification()
+                } else if (sanitized != null && !sanitized.isRecycled) {
+                    sanitized.recycle()
                 }
             }
         }
+    }
+
+    private fun decodeSampledBitmap(bytes: ByteArray, maxDim: Int): Bitmap? {
+        val boundsOpts = BitmapFactory.Options().apply {
+            inJustDecodeBounds = true
+        }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, boundsOpts)
+        val rawW = boundsOpts.outWidth
+        val rawH = boundsOpts.outHeight
+        if (rawW <= 0 || rawH <= 0) return null
+
+        var sampleSize = 1
+        while ((rawW / sampleSize) > maxDim * 2 || (rawH / sampleSize) > maxDim * 2) {
+            sampleSize *= 2
+        }
+
+        val decodeOpts = BitmapFactory.Options().apply {
+            inSampleSize = sampleSize
+        }
+        return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOpts)
     }
 
     private fun sanitizeBitmap(raw: Bitmap): Bitmap {
         val maxDim = 512
         val w = raw.width
         val h = raw.height
+        if (w <= maxDim && h <= maxDim && raw.config == Bitmap.Config.ARGB_8888) {
+            return raw
+        }
         val scale = if (w > maxDim || h > maxDim) {
             maxDim.toFloat() / maxOf(w, h)
         } else {
@@ -318,22 +389,37 @@ class MusicBackgroundService : Service() {
         val srcRect = android.graphics.Rect(0, 0, w, h)
         val dstRect = android.graphics.Rect(0, 0, targetW, targetH)
         canvas.drawBitmap(raw, srcRect, dstRect, paint)
+        if (!raw.isRecycled) {
+            raw.recycle()
+        }
         return clean
     }
 
     private fun refreshNotification() {
+        if (isDestroyed) return
         val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         manager.notify(NOTIFICATION_ID, buildNotification())
     }
 
     private fun acquireWakeLock() {
-        val powerManager = getSystemService(Context.POWER_SERVICE) as PowerManager
-        wakeLock = powerManager.newWakeLock(
+        if (isDestroyed) return
+        val lock = wakeLock ?: (getSystemService(Context.POWER_SERVICE) as PowerManager).newWakeLock(
             PowerManager.PARTIAL_WAKE_LOCK,
             "YTMusic2::CpuWakeLock"
         ).apply {
-            acquire(24 * 60 * 60 * 1000L)
-        }
+            setReferenceCounted(false)
+        }.also { wakeLock = it }
+        try {
+            lock.acquire(4 * 60 * 60 * 1000L)
+        } catch (_: Exception) {}
+    }
+
+    private fun releaseWakeLock() {
+        try {
+            if (wakeLock?.isHeld == true) {
+                wakeLock?.release()
+            }
+        } catch (_: Exception) {}
     }
 
     private fun buildNotification(): Notification {
@@ -341,7 +427,7 @@ class MusicBackgroundService : Service() {
             this,
             0,
             Intent(this, MainActivity::class.java).apply {
-                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP
+                flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
             },
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
@@ -350,21 +436,21 @@ class MusicBackgroundService : Service() {
             this,
             1,
             Intent(this, MusicBackgroundService::class.java).setAction(ACTION_PREV),
-            PendingIntent.FLAG_IMMUTABLE
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
 
         val playPauseIntent = PendingIntent.getService(
             this,
             2,
             Intent(this, MusicBackgroundService::class.java).setAction(ACTION_PLAY_PAUSE),
-            PendingIntent.FLAG_IMMUTABLE
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
 
         val nextIntent = PendingIntent.getService(
             this,
             3,
             Intent(this, MusicBackgroundService::class.java).setAction(ACTION_NEXT),
-            PendingIntent.FLAG_IMMUTABLE
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
 
         val playPauseIcon = if (isPlaying) {
@@ -433,15 +519,15 @@ class MusicBackgroundService : Service() {
     }
 
     override fun onDestroy() {
+        isDestroyed = true
+        mainHandler.removeCallbacksAndMessages(null)
         unregisterNoisyReceiver()
         artworkExecutor.shutdownNow()
         if (::mediaSession.isInitialized) {
             mediaSession.isActive = false
             mediaSession.release()
         }
-        if (wakeLock?.isHeld == true) {
-            wakeLock?.release()
-        }
+        releaseWakeLock()
         super.onDestroy()
     }
 
