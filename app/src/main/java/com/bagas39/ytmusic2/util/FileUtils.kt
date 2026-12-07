@@ -132,17 +132,20 @@ object FileUtils {
             val tmp = File(coversDir, ".${img.name}.${System.nanoTime()}.tmp")
             try {
                 if (!target.exists() && img.renameTo(target)) {
+                    cleanupOtherCoverExtensions(coversDir, baseName, img.name)
                     continue
                 }
                 img.copyTo(tmp, overwrite = true)
                 if (tmp.renameTo(target)) {
                     img.delete()
+                    cleanupOtherCoverExtensions(coversDir, baseName, img.name)
                 } else if (target.exists()) {
                     val backup = File(coversDir, ".${img.name}.${System.nanoTime()}.bak")
                     if (target.renameTo(backup)) {
                         if (tmp.renameTo(target)) {
                             backup.delete()
                             img.delete()
+                            cleanupOtherCoverExtensions(coversDir, baseName, img.name)
                         } else {
                             backup.renameTo(target)
                         }
@@ -151,6 +154,19 @@ object FileUtils {
             } catch (_: Exception) {
             } finally {
                 if (tmp.exists()) tmp.delete()
+            }
+        }
+    }
+
+    private fun cleanupOtherCoverExtensions(coversDir: File, baseName: String, keepName: String) {
+        if (baseName.isEmpty()) return
+        for (ext in listOf("webp", "jpg", "jpeg", "png")) {
+            val candidateName = "$baseName.$ext"
+            if (!candidateName.equals(keepName, ignoreCase = true)) {
+                val stale = File(coversDir, candidateName)
+                if (stale.isFile) {
+                    stale.delete()
+                }
             }
         }
     }

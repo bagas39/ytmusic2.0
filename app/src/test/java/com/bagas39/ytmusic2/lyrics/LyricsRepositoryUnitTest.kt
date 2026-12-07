@@ -375,4 +375,31 @@ class LyricsRepositoryUnitTest {
             )
         )
     }
+
+    @Test
+    fun offlineDirectoryFallbackDoesNotLeakArtistlessLrcAndArtistsMatchGuardsShortNames() {
+        val lyricsDir = tempFolder.newFolder("lyrics_offline_iso")
+        val downloadDir = tempFolder.newFolder("downloads_offline_iso")
+        File(lyricsDir, "Same Title.lrc").apply {
+            writeText("[00:01.00]Artist A artistless line")
+        }
+        val artistBAudio = File(downloadDir, "Artist B - Same Title.mp3").apply {
+            writeText("dummy")
+        }
+
+        val leaked = LyricsRepository.findLocalLrcFileInDirs(
+            title = "Same Title",
+            artist = "Artist B",
+            offlineFile = artistBAudio,
+            lyricsDir = lyricsDir,
+            downloadDir = downloadDir
+        )
+        assertNull(leaked)
+
+        assertFalse(LyricsMatcher.artistsMatch("opium", "iu"))
+        assertFalse(LyricsMatcher.artistsMatch("calvin harris", "v"))
+        assertFalse(LyricsMatcher.artistsMatch("fantasia", "sia"))
+        assertTrue(LyricsMatcher.artistsMatch("iu feat suga", "iu"))
+        assertTrue(LyricsMatcher.artistsMatch("the lantis", "lantis"))
+    }
 }

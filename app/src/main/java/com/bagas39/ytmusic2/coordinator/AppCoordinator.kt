@@ -1,6 +1,5 @@
 package com.bagas39.ytmusic2.coordinator
 
-import android.Manifest
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -63,6 +62,7 @@ class AppCoordinator(private val activity: AppCompatActivity) {
     private var sleepTimerRemainingMs: Long = 0L
     private var lastLoadedLyricsKey: String = ""
     private var lastLoadedLyricsDurationSec: Long = 0L
+    private var lastLoadedLyricsReady: Boolean = false
     private var lyricsRequestSeq: Long = 0L
     private var selectedWrappedWindow: StatsTimeWindow = StatsTimeWindow.LAST_7_DAYS
     private var isSmartDownloadDialogShowing: Boolean = false
@@ -80,7 +80,6 @@ class AppCoordinator(private val activity: AppCompatActivity) {
     private var audioFocusRequest: Any? = null
     private var hasAudioFocus: Boolean = false
     private var resumeOnAudioFocusGain: Boolean = false
-    private var wasOnlinePlayingBeforeFocusLoss: Boolean = false
     private var isAudioFocusDucked: Boolean = false
     private var activeOfflineMediaPlayerRef: WeakReference<MediaPlayer>? = null
 
@@ -91,19 +90,16 @@ class AppCoordinator(private val activity: AppCompatActivity) {
                 AudioManager.AUDIOFOCUS_LOSS -> {
                     hasAudioFocus = false
                     resumeOnAudioFocusGain = false
-                    wasOnlinePlayingBeforeFocusLoss = false
                     setAudioDucked(false)
-                    pauseActivePlayerForAudioFocus()
+                    pauseOfflinePlayerForAudioFocus()
                 }
                 AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
                     hasAudioFocus = false
                     val isOfflineActive = ::offlinePlayer.isInitialized && offlinePlayer.isOfflineActive
                     val offlinePlaying = isOfflineActive && (offlinePlayer.isPlaying || offlineStartPending)
-                    val onlinePlaying = !isOfflineActive && currentOnlineIsPlaying
-                    resumeOnAudioFocusGain = offlinePlaying || onlinePlaying
-                    wasOnlinePlayingBeforeFocusLoss = onlinePlaying
+                    resumeOnAudioFocusGain = resumeOnAudioFocusGain || offlinePlaying
                     setAudioDucked(false)
-                    pauseActivePlayerForAudioFocus()
+                    pauseOfflinePlayerForAudioFocus()
                 }
                 AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
                     setAudioDucked(true)
@@ -115,10 +111,7 @@ class AppCoordinator(private val activity: AppCompatActivity) {
                         resumeOnAudioFocusGain = false
                         if (::offlinePlayer.isInitialized && offlinePlayer.isOfflineActive) {
                             offlinePlayer.resume()
-                        } else if (wasOnlinePlayingBeforeFocusLoss && ::webManager.isInitialized) {
-                            webManager.resumeFromAudioFocus()
                         }
-                        wasOnlinePlayingBeforeFocusLoss = false
                     }
                 }
             }
@@ -166,12 +159,7 @@ class AppCoordinator(private val activity: AppCompatActivity) {
     }
 
     fun onCreate() {
-        val hasNotificationPermission = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
-            ContextCompat.checkSelfPermission(
-                activity,
-                Manifest.permission.POST_NOTIFICATIONS
-            ) == PackageManager.PERMISSION_GRANTED
-        if (hasNotificationPermission) {
+        if (PermissionHelper.hasNotificationPermission(activity)) {
             PermissionHelper.requestIgnoreBatteryOptimization(activity)
         } else {
             PermissionHelper.checkAndRequestNotificationPermission(activity)
@@ -184,6 +172,7 @@ class AppCoordinator(private val activity: AppCompatActivity) {
         listeningStats = ListeningStatsManager(activity).apply {
             onAutoDownloadSuggested = { candidate, mode ->
                 activity.runOnUiThread {
+                    if (isCoordinatorDestroyed || activity.isDestroyed) return@runOnUiThread
                     handleSmartAutoDownloadCandidate(candidate, mode)
                 }
             }
@@ -258,6 +247,7 @@ class AppCoordinator(private val activity: AppCompatActivity) {
             onAdsSkipped = { count, durationSeconds ->
                 val snapshot = listeningStats.recordAdsSkipped(count, durationSeconds)
                 activity.runOnUiThread {
+                    if (isCoordinatorDestroyed || activity.isDestroyed) return@runOnUiThread
                     viewController.showAdSkippedPopup(
                         count,
                         durationSeconds,
@@ -274,6 +264,7 @@ class AppCoordinator(private val activity: AppCompatActivity) {
         webManager = YtmWebManager(webView).apply {
             onOpenOfflineRequested = {
                 activity.runOnUiThread {
+                    if (isCoordinatorDestroyed || activity.isDestroyed) return@runOnUiThread
                     showOfflineFiles()
                 }
             }
@@ -284,6 +275,7 @@ class AppCoordinator(private val activity: AppCompatActivity) {
             }
             onTitleDetected = { title ->
                 activity.runOnUiThread {
+                    if (isCoordinatorDestroyed || activity.isDestroyed) return@runOnUiThread
                     currentOnlineTitle = title
                     if (!offlinePlayer.isOfflineActive) {
                         syncLyricsMetaToView()
@@ -293,6 +285,7 @@ class AppCoordinator(private val activity: AppCompatActivity) {
             }
             onSongStateChanged = { metadata ->
                 activity.runOnUiThread {
+                    if (isCoordinatorDestroyed || activity.isDestroyed) return@runOnUiThread
                     val trackChanged = currentOnlineTitle != metadata.title || currentOnlineArtist != metadata.artist
                     currentOnlineTitle = metadata.title
                     currentOnlineArtist = metadata.artist
@@ -305,8 +298,8 @@ class AppCoordinator(private val activity: AppCompatActivity) {
                     if (!offlinePlayer.isOfflineActive) {
                         if (metadata.isPlaying) {
                             suppressSleepTimerPauseNotification = false
-                            if (!hasAudioFocus) {
-                                requestAudioFocus()
+                            if (hasAudioFocus) {
+                                abandonAudioFocus()
                             }
                         } else if (trackChanged && metadata.title.isNotBlank()) {
                             suppressSleepTimerPauseNotification = false
@@ -339,10 +332,8 @@ class AppCoordinator(private val activity: AppCompatActivity) {
                         }
                     } else if (metadata.isPlaying && SystemClock.elapsedRealtime() >= offlineSwitchGraceUntilMs) {
                         suppressSleepTimerPauseNotification = false
-                        if (!hasAudioFocus) {
-                            requestAudioFocus()
-                        }
                         offlinePlayer.stop()
+                        abandonAudioFocus()
                         listeningStats.onOnlineTrackStateChanged(
                             title = metadata.title,
                             artist = metadata.artist,
@@ -370,6 +361,7 @@ class AppCoordinator(private val activity: AppCompatActivity) {
             }
             onPlaybackProgressChanged = { posMs, durMs ->
                 activity.runOnUiThread {
+                    if (isCoordinatorDestroyed || activity.isDestroyed) return@runOnUiThread
                     currentOnlinePositionMs = posMs
                     currentOnlineDurationMs = durMs
                     if (!offlinePlayer.isOfflineActive) {
@@ -497,6 +489,7 @@ class AppCoordinator(private val activity: AppCompatActivity) {
                 offlineStartPending = false
                 activeOfflineMediaPlayerRef = null
                 suppressSleepTimerPauseNotification = false
+                abandonAudioFocus()
                 if (::listeningStats.isInitialized) {
                     listeningStats.onOfflinePlayerStopped()
                 }
@@ -510,6 +503,7 @@ class AppCoordinator(private val activity: AppCompatActivity) {
                     if (viewController.isLyricsSheetVisible || viewController.isAmbientModeVisible) {
                         lastLoadedLyricsKey = ""
                         lastLoadedLyricsDurationSec = 0L
+                        lastLoadedLyricsReady = false
                         loadLyricsForCurrentTrack(forceRefresh = false)
                     }
                     val title = currentOnlineTitle.ifBlank { "YouTube Music" }
@@ -672,31 +666,27 @@ class AppCoordinator(private val activity: AppCompatActivity) {
     }
 
     fun handlePlay() {
-        requestAudioFocus()
         if (offlinePlayer.isOfflineActive) {
+            if (!requestAudioFocus()) return
             offlinePlayer.resume()
         } else {
+            if (hasAudioFocus) abandonAudioFocus()
             webManager.resumePlayback()
         }
     }
 
     fun handlePlayPause() {
         if (offlinePlayer.isOfflineActive) {
-            if (!offlinePlayer.isPlaying) {
-                requestAudioFocus()
-            }
+            if (!offlinePlayer.isPlaying && !requestAudioFocus()) return
             offlinePlayer.togglePlayPause()
         } else {
-            if (!currentOnlineIsPlaying) {
-                requestAudioFocus()
-            }
+            if (hasAudioFocus) abandonAudioFocus()
             webManager.clickPlayPause()
         }
     }
 
     fun handlePause() {
         resumeOnAudioFocusGain = false
-        wasOnlinePlayingBeforeFocusLoss = false
         if (offlinePlayer.isOfflineActive) {
             offlinePlayer.pause()
         } else {
@@ -807,6 +797,7 @@ class AppCoordinator(private val activity: AppCompatActivity) {
         if (rawTitle.isBlank()) {
             lastLoadedLyricsKey = ""
             lastLoadedLyricsDurationSec = 0L
+            lastLoadedLyricsReady = false
             viewController.setLyricsUiState(LyricsUiState.Idle)
             return
         }
@@ -818,14 +809,15 @@ class AppCoordinator(private val activity: AppCompatActivity) {
             return
         }
 
+        val hadReadyLyrics = !forceRefresh && isSameTrack && lastLoadedLyricsReady
         val (cleanTitle, cleanArtist) = LyricsRepository.sanitizeTitleAndArtist(rawTitle, rawArtist)
         val displayTitle = cleanTitle.ifBlank { rawTitle }
         val displayArtist = cleanArtist.ifBlank { rawArtist }
         val requestId = ++lyricsRequestSeq
         lastLoadedLyricsKey = trackKey
         lastLoadedLyricsDurationSec = durationSec
-
-        if (!needsDurationUpgrade) {
+        if (!hadReadyLyrics) {
+            lastLoadedLyricsReady = false
             viewController.setLyricsUiState(LyricsUiState.Loading(displayTitle, displayArtist))
         }
 
@@ -840,6 +832,7 @@ class AppCoordinator(private val activity: AppCompatActivity) {
             if (result != null && result.lines.isNotEmpty()) {
                 lastLoadedLyricsKey = trackKey
                 lastLoadedLyricsDurationSec = durationSec
+                lastLoadedLyricsReady = true
                 val isSaved = offlineSong != null && LyricsRepository.hasLocalLyrics(offlineSong)
                 if (offlineSong != null) {
                     viewController.setOfflineHasLocalLyrics(isSaved)
@@ -851,10 +844,11 @@ class AppCoordinator(private val activity: AppCompatActivity) {
                         isSavedLocally = isSaved
                     )
                 )
-            } else if (!needsDurationUpgrade) {
+            } else if (!needsDurationUpgrade || !hadReadyLyrics) {
                 // Keep track key/duration cached on miss so progress ticks do not loop HTTP lookups.
                 lastLoadedLyricsKey = trackKey
                 lastLoadedLyricsDurationSec = durationSec
+                lastLoadedLyricsReady = false
                 viewController.setLyricsUiState(
                     LyricsUiState.NotFound(
                         title = displayTitle,
@@ -1536,17 +1530,22 @@ class AppCoordinator(private val activity: AppCompatActivity) {
         offlineStartPending = true
         suppressSleepTimerPauseNotification = false
         resumeOnAudioFocusGain = false
-        wasOnlinePlayingBeforeFocusLoss = false
         if (::webManager.isInitialized) {
             webManager.pausePlayback()
         }
-        requestAudioFocus()
+        if (!requestAudioFocus()) {
+            offlineStartPending = false
+            return
+        }
         playAction()
     }
 
     private fun requestAudioFocus(): Boolean {
         if (hasAudioFocus) return true
-        val am = audioManager ?: return false
+        val am = audioManager ?: run {
+            hasAudioFocus = true
+            return true
+        }
         val result = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val attrs = AudioAttributes.Builder()
                 .setUsage(AudioAttributes.USAGE_MEDIA)
@@ -1575,30 +1574,29 @@ class AppCoordinator(private val activity: AppCompatActivity) {
     }
 
     private fun abandonAudioFocus() {
-        val am = audioManager ?: return
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            (audioFocusRequest as? AudioFocusRequest)?.let { req ->
+        val am = audioManager
+        if (am != null) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                (audioFocusRequest as? AudioFocusRequest)?.let { req ->
+                    try {
+                        am.abandonAudioFocusRequest(req)
+                    } catch (_: Exception) {}
+                }
+            } else {
+                @Suppress("DEPRECATION")
                 try {
-                    am.abandonAudioFocusRequest(req)
+                    am.abandonAudioFocus(audioFocusChangeListener)
                 } catch (_: Exception) {}
             }
-        } else {
-            @Suppress("DEPRECATION")
-            try {
-                am.abandonAudioFocus(audioFocusChangeListener)
-            } catch (_: Exception) {}
         }
         hasAudioFocus = false
         resumeOnAudioFocusGain = false
-        wasOnlinePlayingBeforeFocusLoss = false
         setAudioDucked(false)
     }
 
-    private fun pauseActivePlayerForAudioFocus() {
+    private fun pauseOfflinePlayerForAudioFocus() {
         if (::offlinePlayer.isInitialized && offlinePlayer.isOfflineActive) {
             offlinePlayer.pause()
-        } else if (::webManager.isInitialized) {
-            webManager.pauseForAudioFocus()
         }
     }
 
@@ -1610,35 +1608,6 @@ class AppCoordinator(private val activity: AppCompatActivity) {
             try {
                 mp.setVolume(targetVol, targetVol)
             } catch (_: Exception) {}
-        }
-        if (::webManager.isInitialized && !isCoordinatorDestroyed) {
-            if (ducked) {
-                webManager.executeJs(
-                    """
-                    (function() {
-                        var v = document.querySelector('video');
-                        if (!v) return;
-                        if (typeof window._ytmPreDuckVolume !== 'number') {
-                            window._ytmPreDuckVolume = (typeof v.volume === 'number' && isFinite(v.volume)) ? v.volume : 1.0;
-                        }
-                        try { v.volume = Math.min(window._ytmPreDuckVolume, 0.25); } catch(e) {}
-                    })();
-                    """.trimIndent()
-                )
-            } else {
-                webManager.executeJs(
-                    """
-                    (function() {
-                        if (typeof window._ytmPreDuckVolume !== 'number') return;
-                        var v = document.querySelector('video');
-                        if (v) {
-                            try { v.volume = window._ytmPreDuckVolume; } catch(e) {}
-                        }
-                        window._ytmPreDuckVolume = null;
-                    })();
-                    """.trimIndent()
-                )
-            }
         }
     }
 
@@ -1706,7 +1675,7 @@ class AppCoordinator(private val activity: AppCompatActivity) {
         isCoordinatorDestroyed = true
         isActivityVisible = false
         if (::listeningStats.isInitialized) {
-            listeningStats.flushAndPersist()
+            listeningStats.shutdown(flushSync = true)
         }
         cancelSleepTimer()
         if (MusicBackgroundService.controlCallback === serviceControlCallback) {
@@ -1723,6 +1692,9 @@ class AppCoordinator(private val activity: AppCompatActivity) {
         if (::offlinePlayer.isInitialized) {
             offlinePlayer.release()
         }
+        if (::adSkipObserver.isInitialized) {
+            adSkipObserver.onAdsSkipped = null
+        }
         if (::webManager.isInitialized) {
             webManager.onOpenOfflineRequested = null
             webManager.onPageLifecycleInject = null
@@ -1736,7 +1708,10 @@ class AppCoordinator(private val activity: AppCompatActivity) {
             } catch (_: Exception) {}
         }
         try {
-            activity.findViewById<KeepAliveWebView>(R.id.webViewYoutubeMusic)?.destroySafely()
+            activity.findViewById<KeepAliveWebView>(R.id.webViewYoutubeMusic)?.let { webView ->
+                webView.onWindowFocusChange = null
+                webView.destroySafely()
+            }
         } catch (_: Exception) {}
         lastNotifTitle = null
         lastNotifArtist = null

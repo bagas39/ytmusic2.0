@@ -154,6 +154,7 @@ class KeepAliveWebView @JvmOverloads constructor(
             onPause()
             stopLoading()
             removeJavascriptInterface("AndroidBridge")
+            removeJavascriptInterface("AdShieldBridge")
             (parent as? ViewGroup)?.removeView(this)
         } catch (_: Exception) {}
         destroy()

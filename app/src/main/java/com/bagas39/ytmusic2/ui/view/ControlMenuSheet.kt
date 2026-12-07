@@ -91,8 +91,9 @@ fun ControlMenuSheet(
     LaunchedEffect(visible) {
         if (visible) {
             pendingAction = null
+            val wasAlreadyRendered = isRendered
             isRendered = true
-            if (!sheetState.isVisible || sheetState.targetValue == SheetValue.Hidden) {
+            if (wasAlreadyRendered && (!sheetState.isVisible || sheetState.targetValue == SheetValue.Hidden)) {
                 try {
                     sheetState.show()
                 } catch (e: CancellationException) {
@@ -151,9 +152,7 @@ fun ControlMenuSheet(
         else -> "Statistik dengar lokal dan Smart Auto-Download"
     }
     val isTimerActive = sleepTimerRemainingMs > 0L
-    val roundedTimerMs = (((sleepTimerRemainingMs + 999L) / 1000L) * 1000L)
-        .coerceIn(0L, Int.MAX_VALUE.toLong())
-        .toInt()
+    val roundedTimerMs = (((sleepTimerRemainingMs + 999L) / 1000L) * 1000L).coerceAtLeast(0L)
     val timerSummary = if (isTimerActive) {
         "Aktif · Sisa ${FormatUtils.formatDuration(roundedTimerMs)}"
     } else {
@@ -267,6 +266,7 @@ fun ControlMenuSheet(
                         isHighlighted = false,
                         contentDescriptionText = "Buka Mode Ambient dan Mobil layar penuh AMOLED",
                         onClick = {
+                            if (!visible) return@MenuActionTile
                             pendingAction = onOpenAmbientMode
                             onDismiss()
                         }
@@ -278,6 +278,7 @@ fun ControlMenuSheet(
                         isHighlighted = audioFxState.isAnyEffectActive,
                         contentDescriptionText = "Buka Audio FX Studio, status saat ini $fxSummary",
                         onClick = {
+                            if (!visible) return@MenuActionTile
                             pendingAction = onOpenAudioFx
                             onDismiss()
                         }
@@ -289,6 +290,7 @@ fun ControlMenuSheet(
                         isHighlighted = false,
                         contentDescriptionText = "Buka Music Wrapped, $wrappedSubtitle",
                         onClick = {
+                            if (!visible) return@MenuActionTile
                             pendingAction = onOpenWrapped
                             onDismiss()
                         }
@@ -300,6 +302,7 @@ fun ControlMenuSheet(
                         isHighlighted = isTimerActive,
                         contentDescriptionText = "Atur Sleep Timer, status saat ini $timerSummary",
                         onClick = {
+                            if (!visible) return@MenuActionTile
                             pendingAction = onOpenSleepTimer
                             onDismiss()
                         }

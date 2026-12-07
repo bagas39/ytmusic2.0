@@ -110,15 +110,17 @@ object LyricsRepository {
                 val normFileTitle = normalizeForMatch(fileTitle)
                 val normFileArtist = normalizeForMatch(fileArtist)
 
-                if (offlineFile == null) {
+                if (normCleanArtist.isNotEmpty()) {
                     normFileTitle == normCleanTitle &&
                         normFileArtist.isNotEmpty() &&
                         artistsMatch(normFileArtist, normCleanArtist)
                 } else {
-                    normFile == normInput ||
-                        (normCleanTitle.isNotEmpty() &&
-                            (normFile == normCleanTitle || normFileTitle == normCleanTitle) &&
-                            (normCleanArtist.isEmpty() || normFileArtist.isEmpty() || artistsMatch(normFileArtist, normCleanArtist)))
+                    offlineFile != null && (
+                        normFile == normInput ||
+                            (normCleanTitle.isNotEmpty() &&
+                                (normFile == normCleanTitle || normFileTitle == normCleanTitle) &&
+                                normFileArtist.isEmpty())
+                        )
                 }
             }
             if (matched != null) return matched
@@ -174,10 +176,7 @@ object LyricsRepository {
     }
 
     private fun artistsMatch(normCandidateArtist: String, normTargetArtist: String): Boolean {
-        if (normCandidateArtist.isEmpty() || normTargetArtist.isEmpty()) return false
-        return normCandidateArtist == normTargetArtist ||
-            normCandidateArtist.contains(normTargetArtist) ||
-            normTargetArtist.contains(normCandidateArtist)
+        return LyricsMatcher.artistsMatch(normCandidateArtist, normTargetArtist)
     }
 
     fun hasLocalLyrics(audioFile: File): Boolean {
@@ -295,31 +294,36 @@ object LyricsRepository {
                         (stampedDurMs <= 0L || abs(stampedDurMs - resolvedDurationMs) > DURATION_REVALIDATE_TOLERANCE_MS)
 
                     val finalLocal = if (needsDurationRevalidation) {
-                        val refreshed = fetchLyricsWithFallbacks(cleanTitle, cleanArtist, resolvedDurationMs)
-                        when {
-                            refreshed != null && refreshed.isSynced -> {
-                                if (offlineFile != null) {
-                                    val targetSave = FileUtils.getCompanionLrcFile(offlineFile)
-                                    saveLrcToFile(formatLrcWithDurationTag(refreshed.rawLrc, resolvedDurationMs), targetSave)
+                        val cached = if (!ignoreLocalCache) getCachedLyrics(cacheKey) else null
+                        if (cached != null) {
+                            cached
+                        } else {
+                            val refreshed = fetchLyricsWithFallbacks(cleanTitle, cleanArtist, resolvedDurationMs)
+                            when {
+                                refreshed != null && refreshed.isSynced -> {
+                                    if (offlineFile != null) {
+                                        val targetSave = FileUtils.getCompanionLrcFile(offlineFile)
+                                        saveLrcToFile(formatLrcWithDurationTag(refreshed.rawLrc, resolvedDurationMs), targetSave)
+                                    }
+                                    refreshed
                                 }
-                                refreshed
-                            }
-                            refreshed != null && localParsed == null -> {
-                                if (offlineFile != null) {
-                                    val targetSave = FileUtils.getCompanionLrcFile(offlineFile)
-                                    saveLrcToFile(formatLrcWithDurationTag(refreshed.rawLrc, resolvedDurationMs), targetSave)
+                                refreshed != null && localParsed == null -> {
+                                    if (offlineFile != null) {
+                                        val targetSave = FileUtils.getCompanionLrcFile(offlineFile)
+                                        saveLrcToFile(formatLrcWithDurationTag(refreshed.rawLrc, resolvedDurationMs), targetSave)
+                                    }
+                                    refreshed
                                 }
-                                refreshed
-                            }
-                            localParsed != null -> {
-                                // Stamp [duration:...] onto plain or synced offline .lrc so it does not re-query on every play.
-                                if (offlineFile != null) {
-                                    val targetSave = FileUtils.getCompanionLrcFile(offlineFile)
-                                    saveLrcToFile(formatLrcWithDurationTag(raw, resolvedDurationMs), targetSave)
+                                localParsed != null -> {
+                                    // Stamp [duration:...] onto plain or synced offline .lrc so it does not re-query on every play.
+                                    if (offlineFile != null) {
+                                        val targetSave = FileUtils.getCompanionLrcFile(offlineFile)
+                                        saveLrcToFile(formatLrcWithDurationTag(raw, resolvedDurationMs), targetSave)
+                                    }
+                                    localParsed
                                 }
-                                localParsed
+                                else -> null
                             }
-                            else -> null
                         }
                     } else {
                         localParsed
@@ -429,20 +433,20 @@ object LyricsRepository {
         if (query.isEmpty()) return null
 
         val primaryResults = requestLrclibSearch(query)
-        val fallbackResults = if (primaryResults == null || primaryResults.length() == 0) {
-            if (cleanArtist.isNotBlank() && cleanTitle.isNotBlank()) {
-                requestLrclibSearch(cleanTitle)
-            } else {
-                null
-            }
+        val primaryBest = if (primaryResults != null && primaryResults.length() > 0) {
+            selectBestCandidate(primaryResults, cleanTitle, cleanArtist, durationMs)
         } else {
             null
         }
+        if (primaryBest != null) return primaryBest
 
-        val candidates = if (primaryResults != null && primaryResults.length() > 0) primaryResults else fallbackResults
-        if (candidates == null || candidates.length() == 0) return null
-
-        return selectBestCandidate(candidates, cleanTitle, cleanArtist, durationMs)
+        if (cleanArtist.isNotBlank() && cleanTitle.isNotBlank()) {
+            val titleOnlyResults = requestLrclibSearch(cleanTitle)
+            if (titleOnlyResults != null && titleOnlyResults.length() > 0) {
+                return selectBestCandidate(titleOnlyResults, cleanTitle, cleanArtist, durationMs)
+            }
+        }
+        return null
     }
 
     private fun requestLrclibSearch(query: String): JSONArray? {
@@ -467,26 +471,29 @@ object LyricsRepository {
             "User-Agent" to BROWSER_USER_AGENT
         )
 
-        val primarySongs = requestNeteaseSearch(primaryQuery, neteaseHeaders)
-        val songs = if (primarySongs != null && primarySongs.length() > 0) {
-            primarySongs
-        } else if (cleanArtist.isNotBlank() && cleanTitle.isNotBlank()) {
-            requestNeteaseSearch(cleanTitle, neteaseHeaders)
-        } else {
-            null
+        val pickNeteaseSong: (JSONArray) -> Pair<JSONObject, Int>? = { arr ->
+            pickBestJsonCandidate(arr, cleanTitle, cleanArtist, durationMs) { song ->
+                val songId = song.optLong("id", -1L)
+                if (songId <= 0L) return@pickBestJsonCandidate null
+                val trackName = song.optString("name", "").trim()
+                val artistName = song.optJSONArray("artists")
+                    ?.optJSONObject(0)
+                    ?.optString("name", "")
+                    ?.trim()
+                    .orEmpty()
+                Triple(trackName, artistName, song.optDouble("duration", -1.0) / 1000.0)
+            }
         }
-        if (songs == null || songs.length() == 0) return null
 
-        val bestMatch = pickBestJsonCandidate(songs, cleanTitle, cleanArtist, durationMs) { song ->
-            val songId = song.optLong("id", -1L)
-            if (songId <= 0L) return@pickBestJsonCandidate null
-            val trackName = song.optString("name", "").trim()
-            val artistName = song.optJSONArray("artists")
-                ?.optJSONObject(0)
-                ?.optString("name", "")
-                ?.trim()
-                .orEmpty()
-            Triple(trackName, artistName, song.optDouble("duration", -1.0) / 1000.0)
+        val primarySongs = requestNeteaseSearch(primaryQuery, neteaseHeaders)
+        val primaryMatch = if (primarySongs != null && primarySongs.length() > 0) pickNeteaseSong(primarySongs) else null
+        val bestMatch = primaryMatch ?: run {
+            if (cleanArtist.isNotBlank() && cleanTitle.isNotBlank()) {
+                val titleOnlySongs = requestNeteaseSearch(cleanTitle, neteaseHeaders)
+                if (titleOnlySongs != null && titleOnlySongs.length() > 0) pickNeteaseSong(titleOnlySongs) else null
+            } else {
+                null
+            }
         } ?: return null
 
         val (bestSong, metaScore) = bestMatch

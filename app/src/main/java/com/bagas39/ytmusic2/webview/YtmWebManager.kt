@@ -300,7 +300,7 @@ class YtmWebManager(private val webView: KeepAliveWebView) {
 
     fun extractVideoId(url: String?): String? {
         if (url == null) return null
-        val match = Regex("v=([\\w-]{11})").find(url)
+        val match = Regex("[?&]v=([\\w-]{11})").find(url)
         return match?.groupValues?.get(1)
     }
 
@@ -342,6 +342,10 @@ class YtmWebManager(private val webView: KeepAliveWebView) {
         executeJs(buildResumeFromAudioFocusScript())
     }
 
+    fun clearAudioFocusPause() {
+        executeJs(buildClearAudioFocusPauseScript())
+    }
+
     fun seekTo(positionMs: Long) {
         executeJs(buildSeekToScript(positionMs))
     }
@@ -352,7 +356,6 @@ class YtmWebManager(private val webView: KeepAliveWebView) {
             return
         }
         val url = webView.url ?: return
-        extractVideoId(url)
         executeJs(
             """
             (function() {
@@ -544,6 +547,7 @@ class YtmWebManager(private val webView: KeepAliveWebView) {
                         return;
                     }
                     window._ytmAudioFocusPaused = false;
+                    window._ytmPendingQualityResume = null;
                     window._ytmUserIntentPlaying = true;
                     window._ytmUnexpectedPauseStart = 0;
                     window._ytmTrackTransitionUntil = Date.now() + 1500;
@@ -552,8 +556,14 @@ class YtmWebManager(private val webView: KeepAliveWebView) {
                     }
                     var queue = document.querySelector('ytmusic-player-queue');
                     if (queue) {
-                        var items = Array.from(queue.querySelectorAll('ytmusic-player-queue-item'));
-                        var selectedIdx = items.findIndex(function(it) { return it.hasAttribute('selected'); });
+                        var items = queue.querySelectorAll('ytmusic-player-queue-item');
+                        var selectedIdx = -1;
+                        for (var q = 0; q < items.length; q++) {
+                            if (items[q].hasAttribute('selected')) {
+                                selectedIdx = q;
+                                break;
+                            }
+                        }
                         if (selectedIdx > 0) {
                             var prevItem = items[selectedIdx - 1];
                             var clickTarget = prevItem.querySelector('.song-info, .song-title, a') || prevItem;
@@ -620,6 +630,7 @@ class YtmWebManager(private val webView: KeepAliveWebView) {
             return """
                 (function() {
                     window._ytmAudioFocusPaused = false;
+                    window._ytmPendingQualityResume = null;
                     window._ytmUserIntentPlaying = true;
                     window._ytmUnexpectedPauseStart = 0;
                     window._ytmTrackTransitionUntil = Date.now() + 1500;
@@ -701,11 +712,20 @@ class YtmWebManager(private val webView: KeepAliveWebView) {
             return buildResumePlaybackScript()
         }
 
+        internal fun buildClearAudioFocusPauseScript(): String {
+            return """
+                (function() {
+                    window._ytmAudioFocusPaused = false;
+                })();
+            """.trimIndent()
+        }
+
         internal fun buildSeekToScript(positionMs: Long): String {
             val safePositionMs = positionMs.coerceAtLeast(0L)
             val seconds = safePositionMs / 1000.0
             return """
                 (function() {
+                    window._ytmPendingQualityResume = null;
                     var v = document.querySelector('video');
                     if (v && isFinite(v.duration)) {
                         v.currentTime = $seconds;
@@ -740,10 +760,8 @@ class YtmWebManager(private val webView: KeepAliveWebView) {
                                     'ytmusic-player-page[player-page-open] ~ ytmusic-player-bar { visibility: hidden !important; display: none !important; pointer-events: none !important; } ' +
                                     'ytmusic-player-page:not([player-page-open]) { visibility: hidden !important; pointer-events: none !important; } ' +
                                     'ytmusic-player-page:not([player-page-open]) * { pointer-events: none !important; } ' +
-                                    'ytmusic-player-page:not([player-page-open]) #ytm-visualizer-overlay, ' +
-                                    'ytmusic-app-layout:not([player-page-open]) #ytm-visualizer-overlay { visibility: hidden !important; display: none !important; pointer-events: none !important; } ' +
-                                    'ytmusic-app-layout:not([player-page-open]) > ytmusic-player-bar { z-index: 1000 !important; visibility: visible !important; pointer-events: auto !important; } ' +
-                                    'ytmusic-app-layout:not([player-page-open]) > ytmusic-player-bar #right-controls-mweb { z-index: 1001 !important; pointer-events: auto !important; overflow: visible !important; } ' +
+                                    'ytmusic-app-layout:not([player-page-open]):not([player-ui-state="PLAYER_PAGE_OPEN"]) > ytmusic-player-bar { z-index: 1000 !important; visibility: visible !important; pointer-events: auto !important; } ' +
+                                    'ytmusic-app-layout:not([player-page-open]):not([player-ui-state="PLAYER_PAGE_OPEN"]) > ytmusic-player-bar #right-controls-mweb { z-index: 1001 !important; pointer-events: auto !important; overflow: visible !important; } ' +
                                     '.ytm-custom-prev-btn { position: relative !important; z-index: 1002 !important; pointer-events: auto !important; touch-action: manipulation !important; user-select: none !important; -webkit-user-select: none !important; transition: transform 0.1s ease, background 0.1s ease; } ' +
                                     '.ytm-custom-prev-btn:active { transform: scale(0.85) !important; background: rgba(255, 255, 255, 0.2) !important; }';
                     (document.head || document.documentElement).appendChild(ms);
@@ -864,11 +882,22 @@ class YtmWebManager(private val webView: KeepAliveWebView) {
                 document.addEventListener('click', function(e) {
                     var target = e.target;
                     if (!target || !target.closest) return;
-                    var playPauseBtn = target.closest('#play-pause-button, .play-pause-button, #play-pause-button-mweb, ytmusic-play-button-renderer');
+                    var explicitPlayPauseBtn = target.closest('#play-pause-button, .play-pause-button, #play-pause-button-mweb');
+                    var playRenderer = explicitPlayPauseBtn ? null : target.closest('ytmusic-play-button-renderer');
+                    var playPauseBtn = explicitPlayPauseBtn || playRenderer;
                     if (playPauseBtn && e.isTrusted) {
                         var v = document.querySelector('video');
                         var currentlyPlaying = !!(v && !v.paused);
-                        if (currentlyPlaying) {
+                        var isSelfPauseBtn = true;
+                        if (!explicitPlayPauseBtn && playRenderer) {
+                            var innerBtn = playRenderer.querySelector('button, [aria-label]');
+                            var rendererAria = (playRenderer.getAttribute('aria-label') || '') + ' ' +
+                                (innerBtn ? (innerBtn.getAttribute('aria-label') || '') : '');
+                            isSelfPauseBtn = playRenderer.getAttribute('state') === 'playing' ||
+                                playRenderer.hasAttribute('playing') ||
+                                /\b(pause|jeda)\b/i.test(rendererAria);
+                        }
+                        if (currentlyPlaying && isSelfPauseBtn) {
                             window._ytmUserIntentPlaying = false;
                             window._ytmTrackTransitionUntil = 0;
                             if (window._ytmReviveTimer200) {
@@ -887,6 +916,9 @@ class YtmWebManager(private val webView: KeepAliveWebView) {
                             window._ytmAudioFocusPaused = false;
                             window._ytmUserIntentPlaying = true;
                             window._ytmUnexpectedPauseStart = 0;
+                            if (!explicitPlayPauseBtn) {
+                                window._ytmTrackTransitionUntil = Date.now() + 2000;
+                            }
                             console.log('[YTM-BYPASS] User explicitly played via web UI click');
                         }
                     }
@@ -896,9 +928,19 @@ class YtmWebManager(private val webView: KeepAliveWebView) {
             if (!window._ytmUserKeyCaptured) {
                 window._ytmUserKeyCaptured = true;
                 document.addEventListener('keydown', function(e) {
-                    if (!e.isTrusted) return;
+                    if (!e.isTrusted || e.ctrlKey || e.altKey || e.metaKey || e.repeat) return;
                     var target = e.target;
-                    if (target && target.closest && target.closest('input, textarea, [contenteditable="true"]')) return;
+                    if (target && target.closest && target.closest('input, textarea, [contenteditable="true"], button, a, select, [role="button"], ytmusic-search-box')) return;
+                    if (typeof e.composedPath === 'function') {
+                        var path = e.composedPath();
+                        for (var pi = 0; pi < path.length; pi++) {
+                            var pNode = path[pi];
+                            if (!pNode || !pNode.tagName) continue;
+                            var pTag = String(pNode.tagName).toUpperCase();
+                            if (pTag === 'INPUT' || pTag === 'TEXTAREA' || pTag === 'SELECT' || pTag === 'BUTTON' || pTag === 'A' || pTag === 'YTMUSIC-SEARCH-BOX') return;
+                            if (pNode.contentEditable === 'true' || (typeof pNode.getAttribute === 'function' && pNode.getAttribute('role') === 'button')) return;
+                        }
+                    }
                     var key = e.key || '';
                     var code = e.code || '';
                     var keyCode = e.keyCode || 0;
@@ -1046,30 +1088,33 @@ class YtmWebManager(private val webView: KeepAliveWebView) {
                 }
             }
 
-            function isElementActive(el) {
+            function isElementActive(el, ignoreCssHidden) {
                 if (!el) return false;
-                // Chromium Android WebView meniadakan layout (offsetParent=null, width=0, height=0) saat background/layar mati.
-                // Jangan gunakan offsetParent / offsetWidth / offsetHeight sebagai penentu visibilitas!
+                // Chromium Android WebView zeroes layout geometry in background; inspect attributes and style instead.
                 if (el.hidden) return false;
                 if (el.getAttribute('aria-hidden') === 'true') return false;
                 if (typeof el.opened === 'boolean' && !el.opened) return false;
                 if (el.hasAttribute('opened') && el.getAttribute('opened') === 'false') return false;
                 if (el.disabled || el.hasAttribute('disabled')) return false;
-                try {
-                    var style = window.getComputedStyle ? window.getComputedStyle(el) : el.style;
-                    if (style && (style.display === 'none' || style.visibility === 'hidden')) {
-                        return false;
-                    }
-                } catch (e) {}
+                if (!ignoreCssHidden) {
+                    try {
+                        var style = window.getComputedStyle ? window.getComputedStyle(el) : el.style;
+                        if (style && (style.display === 'none' || style.visibility === 'hidden')) {
+                            return false;
+                        }
+                    } catch (e) {}
+                }
                 return true;
             }
 
             function dismissPromos() {
                 var dismissRegex = /\b(close|dismiss|not now|no,? thanks|maybe later|later|skip|skip trial|stay on web|continue in browser|tutup|lain kali|tidak,? terima kasih|jangan sekarang|nanti|nanti saja|lewati|lewati uji coba|abaikan|tetap di web|lanjutkan di browser)\b/i;
                 var avoidRegex = /\b(open app|open in app|get the app|install|try it free|subscribe|upgrade|buka aplikasi|buka di aplikasi|dapatkan aplikasi|instal|coba gratis|langganan|beli)\b/i;
+                var upsellBtnRegex = /\b(open app|open in app|get the app|try it free|music premium|upgrade to|upgrade|uji coba gratis|coba gratis|langganan premium|dapatkan aplikasi|buka aplikasi|buka di aplikasi)\b/i;
                 var upsellCopyRegex = /\b(youtube music premium|music premium|free trial|get the app|open in app|open app|upgrade to|uji coba gratis|coba gratis|langganan premium|dapatkan aplikasi|buka di aplikasi)\b/i;
 
                 var dialogs = document.querySelectorAll('ytmusic-mealbar-promo-renderer, ytmusic-upsell-dialog-renderer, [dialog-type="MEALBAR"], tp-yt-paper-dialog, ytmusic-dialog');
+                var clickedButtons = [];
                 for (var d = 0; d < dialogs.length; d++) {
                     var dlg = dialogs[d];
                     if (dlg.querySelector('ytmusic-you-there-renderer')) {
@@ -1077,19 +1122,27 @@ class YtmWebManager(private val webView: KeepAliveWebView) {
                     }
                     var tag = (dlg.tagName || '').toLowerCase();
                     var isKnownPromo = (tag === 'ytmusic-mealbar-promo-renderer' || tag === 'ytmusic-upsell-dialog-renderer' || dlg.getAttribute('dialog-type') === 'MEALBAR');
-                    if (!isElementActive(dlg)) {
+                    if (!isElementActive(dlg, isKnownPromo)) {
                         continue;
                     }
                     var hasPromoChild = !isKnownPromo && !!dlg.querySelector('ytmusic-mealbar-promo-renderer, ytmusic-upsell-dialog-renderer, [dialog-type="MEALBAR"]');
+                    var allowCssHidden = isKnownPromo || hasPromoChild;
                     var dlgText = (dlg.textContent || '');
                     var hasUpsellCopy = !isKnownPromo && !hasPromoChild && upsellCopyRegex.test(dlgText);
-                    var btns = dlg.querySelectorAll('button, tp-yt-paper-button, tp-yt-paper-icon-button, yt-icon-button, yt-button-renderer');
+
+                    var innerBtns = dlg.querySelectorAll('button, tp-yt-paper-button, tp-yt-paper-icon-button, yt-icon-button');
+                    var rendererBtns = dlg.querySelectorAll('yt-button-renderer');
+                    var btns = [];
+                    var bIdx;
+                    for (bIdx = 0; bIdx < innerBtns.length; bIdx++) btns.push(innerBtns[bIdx]);
+                    for (bIdx = 0; bIdx < rendererBtns.length; bIdx++) btns.push(rendererBtns[bIdx]);
+
                     var hasUpsellBtn = false;
                     if (!isKnownPromo && !hasPromoChild && !hasUpsellCopy) {
                         for (var u = 0; u < btns.length; u++) {
-                            if (!isElementActive(btns[u])) continue;
+                            if (!isElementActive(btns[u], false)) continue;
                             var uLabel = ((btns[u].getAttribute('aria-label') || '') + ' ' + (btns[u].textContent || '')).trim();
-                            if (avoidRegex.test(uLabel)) {
+                            if (upsellBtnRegex.test(uLabel)) {
                                 hasUpsellBtn = true;
                                 break;
                             }
@@ -1098,24 +1151,37 @@ class YtmWebManager(private val webView: KeepAliveWebView) {
                     if (!isKnownPromo && !hasPromoChild && !hasUpsellCopy && !hasUpsellBtn) {
                         continue;
                     }
+                    var clickedDismiss = false;
                     for (var i = 0; i < btns.length; i++) {
                         var btn = btns[i];
-                        if (!isElementActive(btn)) continue;
+                        if (!isElementActive(btn, allowCssHidden)) continue;
                         var label = ((btn.getAttribute('aria-label') || '') + ' ' + (btn.textContent || '')).trim();
                         if (avoidRegex.test(label)) continue;
                         if (dismissRegex.test(label)) {
+                            if (clickedButtons.indexOf(btn) !== -1) {
+                                clickedDismiss = true;
+                                break;
+                            }
                             try {
+                                clickedButtons.push(btn);
                                 btn.click();
+                                clickedDismiss = true;
                                 console.log('[YTM-BYPASS] promo DISMISSED: ' + label);
                             } catch (e) {}
                             break;
                         }
+                    }
+                    if (!clickedDismiss && typeof dlg.close === 'function') {
+                        try {
+                            dlg.close();
+                        } catch (e) {}
                     }
                 }
             }
 
             window._ytmSkipToPreviousTrack = function() {
                 window._ytmAudioFocusPaused = false;
+                window._ytmPendingQualityResume = null;
                 window._ytmUserIntentPlaying = true;
                 window._ytmUnexpectedPauseStart = 0;
                 window._ytmTrackTransitionUntil = Date.now() + 1500;
@@ -1123,8 +1189,14 @@ class YtmWebManager(private val webView: KeepAliveWebView) {
 
                 var queue = document.querySelector('ytmusic-player-queue');
                 if (queue) {
-                    var items = Array.from(queue.querySelectorAll('ytmusic-player-queue-item'));
-                    var selectedIdx = items.findIndex(function(it) { return it.hasAttribute('selected'); });
+                    var items = queue.querySelectorAll('ytmusic-player-queue-item');
+                    var selectedIdx = -1;
+                    for (var q = 0; q < items.length; q++) {
+                        if (items[q].hasAttribute('selected')) {
+                            selectedIdx = q;
+                            break;
+                        }
+                    }
                     if (selectedIdx > 0) {
                         var prevItem = items[selectedIdx - 1];
                         var clickTarget = prevItem.querySelector('.song-info, .song-title, a') || prevItem;
@@ -1168,7 +1240,7 @@ class YtmWebManager(private val webView: KeepAliveWebView) {
                     strays[s].remove();
                 }
 
-                var playPauseBtns = Array.from(document.querySelectorAll('#right-controls-mweb #play-pause-button-mweb'));
+                var playPauseBtns = document.querySelectorAll('#right-controls-mweb #play-pause-button-mweb');
                 for (var i = 0; i < playPauseBtns.length; i++) {
                     var pp = playPauseBtns[i];
                     if (pp.closest('ytmusic-player-page, ytmusic-player-controls, #top-player-bar')) continue;
@@ -1265,8 +1337,8 @@ class YtmWebManager(private val webView: KeepAliveWebView) {
 
                 var mp = document.getElementById('movie_player') || document.querySelector('.html5-video-player');
 
-                if (!skipYouThereCheck) {
-                    checkYouThere();
+                if (!skipYouThereCheck && checkYouThere()) {
+                    return;
                 }
                 dismissPromos();
 
@@ -1397,7 +1469,7 @@ class YtmWebManager(private val webView: KeepAliveWebView) {
                         }
 
                         var nextBtn = document.querySelector('.next-button') || document.querySelector('#next-button');
-                        if (!nextBtn || nextBtn.disabled || nextBtn.getAttribute('aria-disabled') === 'true') {
+                        if (!nextBtn || nextBtn.disabled || nextBtn.hasAttribute('disabled') || nextBtn.getAttribute('aria-disabled') === 'true') {
                             return;
                         }
 

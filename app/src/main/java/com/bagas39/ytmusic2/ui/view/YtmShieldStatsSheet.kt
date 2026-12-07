@@ -85,8 +85,9 @@ fun YtmShieldStatsSheet(
 
     LaunchedEffect(visible) {
         if (visible) {
+            val wasAlreadyRendered = isRendered
             isRendered = true
-            if (!sheetState.isVisible || sheetState.targetValue == SheetValue.Hidden) {
+            if (wasAlreadyRendered && (!sheetState.isVisible || sheetState.targetValue == SheetValue.Hidden)) {
                 try {
                     sheetState.show()
                 } catch (e: CancellationException) {
@@ -354,7 +355,6 @@ fun YtmShieldStatsSheet(
                             .semantics(mergeDescendants = true) {
                                 role = Role.Switch
                                 toggleableState = ToggleableState(dataSaverEnabled)
-                                selected = dataSaverEnabled
                                 contentDescription = if (dataSaverEnabled) {
                                     "Mode Audio Saja aktif, ketuk untuk mematikan"
                                 } else {

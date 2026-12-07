@@ -1,13 +1,14 @@
 import java.io.File
 import java.io.InputStream
 import java.net.HttpURLConnection
-import java.net.URL
+import java.net.URI
 import java.nio.channels.FileChannel
 import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
 import java.security.MessageDigest
+import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.zip.ZipFile
 import org.gradle.api.DefaultTask
@@ -64,7 +65,7 @@ object FfmpegAudioBundleExtractor {
                 digest.update(buf, 0, read)
             }
         }
-        return digest.digest().joinToString("") { "%02x".format(it) }
+        return digest.digest().joinToString("") { "%02x".format(Locale.US, it) }
     }
 
     fun resolveBundleZip(
@@ -99,7 +100,7 @@ object FfmpegAudioBundleExtractor {
 
         val tmpZip = File.createTempFile("$expected-", ".zip.tmp", cacheDir)
         try {
-            val conn = (URL(bundleUrl).openConnection() as HttpURLConnection).apply {
+            val conn = (URI.create(bundleUrl).toURL().openConnection() as HttpURLConnection).apply {
                 connectTimeout = 30_000
                 readTimeout = 120_000
                 instanceFollowRedirects = true
@@ -172,9 +173,11 @@ object FfmpegAudioBundleExtractor {
                 if (parts.size != 3) continue
                 val abi = parts[1]
                 val libName = parts[2]
-                if (abi.isBlank() || libName.isBlank()) continue
+                if (abi.isBlank() || libName.isBlank() || abi == ".." || libName == ".." || abi.contains("..")) continue
 
                 val outFile = File(File(outputJniDir, abi), libName)
+                val baseCanonical = outputJniDir.canonicalPath + File.separator
+                if (!outFile.canonicalPath.startsWith(baseCanonical)) continue
                 outFile.parentFile?.mkdirs()
                 zf.getInputStream(entry).use { input ->
                     outFile.outputStream().use { output ->

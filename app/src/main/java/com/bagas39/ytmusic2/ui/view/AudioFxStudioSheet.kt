@@ -98,8 +98,9 @@ fun AudioFxStudioSheet(
 
     LaunchedEffect(visible) {
         if (visible) {
+            val wasAlreadyRendered = isRendered
             isRendered = true
-            if (!sheetState.isVisible || sheetState.targetValue == SheetValue.Hidden) {
+            if (wasAlreadyRendered && (!sheetState.isVisible || sheetState.targetValue == SheetValue.Hidden)) {
                 try {
                     sheetState.show()
                 } catch (e: CancellationException) {
@@ -538,7 +539,6 @@ private fun BassAndNormalizerCard(
                     .semantics(mergeDescendants = true) {
                         role = Role.Switch
                         toggleableState = ToggleableState(state.volumeNormalizerEnabled)
-                        selected = state.volumeNormalizerEnabled
                         contentDescription = if (state.volumeNormalizerEnabled) {
                             "Volume Normalizer aktif, ketuk untuk mematikan"
                         } else {

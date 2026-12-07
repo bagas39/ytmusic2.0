@@ -26,7 +26,12 @@ class AdSkipObserver(private val webView: WebView) {
     }
 
     fun injectObserverScript() {
-        val script = """
+        webView.evaluateJavascript(buildObserverScript(), null)
+    }
+
+    companion object {
+        internal fun buildObserverScript(): String {
+            return """
             (function() {
                 if (window._adShieldAuditorInterval) {
                     clearInterval(window._adShieldAuditorInterval);
@@ -95,6 +100,10 @@ class AdSkipObserver(private val webView: WebView) {
                         if (adNode.videoDetails && adNode.videoDetails.videoId) {
                             return adNode.videoDetails.videoId;
                         }
+                        if (typeof adNode.playerVars === 'string') {
+                            var pvm = adNode.playerVars.match(/(?:^|&)video_id=([\w-]{11})/);
+                            if (pvm && pvm[1]) return pvm[1];
+                        }
                         if (adNode.playerResponse) {
                             try {
                                 var pr = (typeof adNode.playerResponse === 'string')
@@ -117,10 +126,11 @@ class AdSkipObserver(private val webView: WebView) {
 
                         var adNode = obj.instreamVideoAdRenderer;
                         if (adNode && typeof adNode === 'object') {
-                            var adKey = extractNestedVideoId(adNode) || extractNestedVideoId(obj) || ('path:' + path);
+                            var dur = extractDuration(adNode) || extractDuration(obj) || 15;
+                            var slotPath = path.replace(/^root\.(?:p|a|s)/, '');
+                            var adKey = extractNestedVideoId(adNode) || extractNestedVideoId(obj) || ('noid:' + dur + ':' + slotPath);
                             if (!seenIds[adKey]) {
                                 seenIds[adKey] = true;
-                                var dur = extractDuration(adNode) || extractDuration(obj) || 15;
                                 adDurations.push(dur);
                             }
                             return;
@@ -165,6 +175,6 @@ class AdSkipObserver(private val webView: WebView) {
                 }, 400);
             })();
         """.trimIndent()
-        webView.evaluateJavascript(script, null)
+        }
     }
 }

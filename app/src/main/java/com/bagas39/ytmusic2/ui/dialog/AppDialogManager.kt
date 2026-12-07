@@ -53,7 +53,10 @@ class AppDialogManager(private val context: Context) {
         builder: AlertDialog.Builder,
         onDismiss: (() -> Unit)? = null
     ): AlertDialog? {
-        if (!canShowDialog()) return null
+        if (!canShowDialog()) {
+            onDismiss?.invoke()
+            return null
+        }
         return showDialogSafely(builder.create(), onDismiss)
     }
 
@@ -61,14 +64,24 @@ class AppDialogManager(private val context: Context) {
         dialog: AlertDialog,
         onDismiss: (() -> Unit)? = null
     ): AlertDialog? {
-        if (!canShowDialog()) return null
+        var dismissed = false
+        val notifyDismiss = {
+            if (!dismissed) {
+                dismissed = true
+                onDismiss?.invoke()
+            }
+        }
+        if (!canShowDialog()) {
+            notifyDismiss()
+            return null
+        }
         dismissActiveDialog()
         activeDialog = dialog
         dialog.setOnDismissListener {
             if (activeDialog === dialog) {
                 activeDialog = null
             }
-            onDismiss?.invoke()
+            notifyDismiss()
         }
         return try {
             dialog.show()
@@ -77,6 +90,7 @@ class AppDialogManager(private val context: Context) {
             if (activeDialog === dialog) {
                 activeDialog = null
             }
+            notifyDismiss()
             null
         }
     }

@@ -33,7 +33,7 @@ class SongDownloader(context: Context) {
         private val MATCH_SEPARATORS_REGEX =
             Regex("[\\\\/:*?\"<>|\\u29f8\\uff0f\\uff1a\\uff0a\\uff1f\\uff02\\uff1c\\uff1e\\uff5c_\\-]+")
         private val PROMO_SUFFIX_REGEX = Regex(
-            """[(\[]\s*(?:(?:official\s+(?:music\s+|lyric\s+|lyrics\s+|hd\s+|4k\s+)?(?:audio|video|visualizer|mv)(?:\s*[-/]\s*(?:hd|hq|4k|remastered))?)|(?:music\s+video)|(?:lyric(?:s)?(?:\s+video)?)|(?:with\s+lyrics)|(?:audio(?:\s+only)?)|(?:visualizer)|(?:mv)|(?:hd)|(?:hq))\s*[)\]]""",
+            """[(\[]\s*(?:(?:official\s+(?:music\s+|lyric\s+|lyrics\s+|hd\s+|4k\s+)?(?:audio|video|visualizer|mv)(?:\s*(?:[-/]\s*)?(?:hd|hq|4k|remastered))?)|(?:music\s+video)|(?:lyric(?:s)?(?:\s+video)?)|(?:with\s+lyrics)|(?:audio(?:\s+only)?)|(?:visualizer)|(?:mv)|(?:hd)|(?:hq))\s*[)\]]""",
             RegexOption.IGNORE_CASE
         )
 
@@ -48,17 +48,21 @@ class SongDownloader(context: Context) {
             return normalizeForMatch(raw.replace(PROMO_SUFFIX_REGEX, ""))
         }
 
+        fun extractPrimaryArtist(rawArtist: String): String {
+            return rawArtist.split(Regex("[•·]")).firstOrNull()?.trim().orEmpty()
+        }
+
         fun sanitizeFilenameComponent(raw: String): String {
             return raw
                 .replace(INVALID_FILENAME_CHARS_REGEX, " ")
                 .replace(Regex("\\s+"), " ")
-                .trim()
-                .trim('.')
+                .trim { it == '.' || it.isWhitespace() }
         }
 
         private fun hasArtistPrefix(title: String, artist: String): Boolean {
-            val rawArtist = artist.trim()
-            val cleanArtist = sanitizeFilenameComponent(artist)
+            val primaryArtist = extractPrimaryArtist(artist)
+            val rawArtist = primaryArtist.trim()
+            val cleanArtist = sanitizeFilenameComponent(primaryArtist)
             if (rawArtist.isEmpty() && cleanArtist.isEmpty()) return false
 
             val rawTitle = title.trim()
@@ -85,9 +89,10 @@ class SongDownloader(context: Context) {
         }
 
         fun buildOutputTemplate(title: String, artist: String = ""): String {
-            val cleanArtist = sanitizeFilenameComponent(artist)
+            val primaryArtist = extractPrimaryArtist(artist)
+            val cleanArtist = sanitizeFilenameComponent(primaryArtist)
             if (cleanArtist.isBlank()) return "%(title)s.%(ext)s"
-            if (hasArtistPrefix(title, artist)) return "%(title)s.%(ext)s"
+            if (hasArtistPrefix(title, primaryArtist)) return "%(title)s.%(ext)s"
 
             val escapedArtist = cleanArtist.replace("%", "%%")
             return "$escapedArtist - %(title)s.%(ext)s"
@@ -103,18 +108,25 @@ class SongDownloader(context: Context) {
             val coreTitle = stripPromoSuffix(title)
             if (normTitle.isEmpty()) return null
 
-            val cleanArtist = sanitizeFilenameComponent(artist)
-            val alreadyPrefixed = hasArtistPrefix(title, artist)
+            val primaryArtist = extractPrimaryArtist(artist)
+            val cleanArtist = sanitizeFilenameComponent(primaryArtist)
+            val alreadyPrefixed = hasArtistPrefix(title, primaryArtist)
 
             if (cleanArtist.isNotEmpty() && !alreadyPrefixed) {
                 val artistTitle = "$cleanArtist - $title"
                 val normArtistTitle = normalizeForMatch(artistTitle)
                 val coreArtistTitle = stripPromoSuffix(artistTitle)
+                val doubleArtistTitle = "$cleanArtist - $cleanArtist - $title"
+                val normDoubleArtistTitle = normalizeForMatch(doubleArtistTitle)
+                val coreDoubleArtistTitle = stripPromoSuffix(doubleArtistTitle)
                 val artistMatch = audioFiles.firstOrNull { f ->
                     val rawName = f.nameWithoutExtension
                     val normFile = normalizeForMatch(rawName)
                     val coreFile = stripPromoSuffix(rawName)
-                    normFile == normArtistTitle || (coreArtistTitle.isNotEmpty() && coreFile == coreArtistTitle)
+                    normFile == normArtistTitle ||
+                        (coreArtistTitle.isNotEmpty() && coreFile == coreArtistTitle) ||
+                        normFile == normDoubleArtistTitle ||
+                        (coreDoubleArtistTitle.isNotEmpty() && coreFile == coreDoubleArtistTitle)
                 }
                 if (artistMatch != null) return artistMatch
             }
@@ -140,11 +152,15 @@ class SongDownloader(context: Context) {
     private val mainHandler = Handler(Looper.getMainLooper())
     private val queue = ConcurrentLinkedQueue<DownloadTask>()
     private val pendingDuplicateChecks = HashSet<String>()
+    private val forceRequestedIds = HashSet<String>()
     private val ytdlpLock = Any()
     private val statusNotificationIdGen = AtomicInteger(DOWNLOAD_NOTIFICATION_ID + 1)
 
     @Volatile
     private var isInitialized: Boolean = false
+
+    @Volatile
+    private var isInitializing: Boolean = false
 
     @Volatile
     private var initFailed: Boolean = false
@@ -173,10 +189,11 @@ class SongDownloader(context: Context) {
     }
 
     fun init(onInitFailed: ((String) -> Unit)? = null) {
-        if (isInitialized) return
+        if (isInitialized || isInitializing) return
         val latch = CountDownLatch(1)
         synchronized(this) {
-            if (isInitialized) return
+            if (isInitialized || isInitializing) return
+            isInitializing = true
             initFailed = false
             initErrorMessage = null
             initDoneLatch = latch
@@ -198,7 +215,7 @@ class SongDownloader(context: Context) {
                             isInitialized = true
                         }
                     }
-                } catch (e: Exception) {
+                } catch (e: Throwable) {
                     val msg = e.message ?: "Gagal inisialisasi yt-dlp"
                     initFailed = true
                     initErrorMessage = msg
@@ -206,6 +223,7 @@ class SongDownloader(context: Context) {
                         onInitFailed?.invoke(msg)
                     }
                 } finally {
+                    isInitializing = false
                     latch.countDown()
                 }
 
@@ -218,6 +236,7 @@ class SongDownloader(context: Context) {
                 }
             }
         } catch (e: Throwable) {
+            isInitializing = false
             val msg = e.message ?: "Gagal inisialisasi yt-dlp"
             initFailed = true
             initErrorMessage = msg
@@ -277,31 +296,48 @@ class SongDownloader(context: Context) {
                 if (!pendingDuplicateChecks.add(videoId)) {
                     return
                 }
+                forceRequestedIds.remove(videoId)
                 true
             } else {
+                if (forceDownload) {
+                    forceRequestedIds.add(videoId)
+                }
                 false
             }
         }
 
         if (shouldCheckDuplicate) {
-            thread(name = "ytm-dl-dup-check") {
-                try {
-                    val duplicate = try {
-                        findDuplicateFile(title, artist)
-                    } catch (_: Exception) {
-                        null
-                    }
-                    if (duplicate != null) {
-                        mainHandler.post {
-                            onDuplicateFound?.invoke(duplicate)
+            try {
+                thread(name = "ytm-dl-dup-check") {
+                    try {
+                        val duplicate = try {
+                            findDuplicateFile(title, artist)
+                        } catch (_: Exception) {
+                            null
                         }
-                    } else {
-                        enqueueTask(task, displayTitle, onQueued, onError)
+                        val suppressedByForce = synchronized(this@SongDownloader) {
+                            forceRequestedIds.contains(videoId)
+                        }
+                        if (duplicate != null && !suppressedByForce) {
+                            mainHandler.post {
+                                onDuplicateFound?.invoke(duplicate)
+                            }
+                        } else if (!suppressedByForce) {
+                            enqueueTask(task, displayTitle, onQueued, onError)
+                        }
+                    } finally {
+                        synchronized(this@SongDownloader) {
+                            pendingDuplicateChecks.remove(videoId)
+                        }
                     }
-                } finally {
-                    synchronized(this@SongDownloader) {
-                        pendingDuplicateChecks.remove(videoId)
-                    }
+                }
+            } catch (e: Throwable) {
+                synchronized(this) {
+                    pendingDuplicateChecks.remove(videoId)
+                }
+                val msg = e.message ?: "Gagal memulai pemeriksaan duplikat"
+                mainHandler.post {
+                    onError?.invoke(displayTitle, msg)
                 }
             }
             return
@@ -317,6 +353,7 @@ class SongDownloader(context: Context) {
         onError: ((displayTitle: String, error: String) -> Unit)?
     ) {
         synchronized(this) {
+            forceRequestedIds.remove(task.videoId)
             if (activeVideoId == task.videoId) {
                 mainHandler.post {
                     onError?.invoke(displayTitle, "Lagu ini sedang dalam proses pengunduhan")
@@ -412,7 +449,7 @@ class SongDownloader(context: Context) {
                         try {
                             YoutubeDL.getInstance().init(appContext)
                             isInitialized = true
-                        } catch (e: Exception) {
+                        } catch (e: Throwable) {
                             initFailed = true
                             initErrorMessage = e.message ?: "Gagal inisialisasi yt-dlp"
                         }

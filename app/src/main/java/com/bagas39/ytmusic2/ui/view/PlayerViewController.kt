@@ -615,6 +615,7 @@ class PlayerViewController(private val rootView: View) {
                                                 sliderDragValueState = newVal
                                             },
                                             onValueChangeFinished = {
+                                                if (!isDraggingSliderState) return@Slider
                                                 val targetMs = sliderDragValueState.toInt()
                                                 offlineCurrentMsState = targetMs
                                                 isDraggingSliderState = false

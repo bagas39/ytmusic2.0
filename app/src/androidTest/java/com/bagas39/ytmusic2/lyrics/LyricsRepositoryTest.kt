@@ -34,13 +34,13 @@ class LyricsRepositoryTest {
 
     @Test
     fun testFallbackProvider_NicheSong_NetEase() {
-        // "Bunga Maaf" by "The Jansen" tidak ada di LRCLIB, tapi tersedia di NetEase
+        // Menguji pencocokan lagu "Bunga Maaf" dengan artis yang benar ("The Lantis")
         val latch = CountDownLatch(1)
         var result: LyricsResult? = null
 
         LyricsRepository.getLyricsAsync(
             title = "Bunga Maaf",
-            artist = "The Jansen"
+            artist = "The Lantis"
         ) { res ->
             result = res
             latch.countDown()
@@ -48,8 +48,8 @@ class LyricsRepositoryTest {
 
         val completed = latch.await(15, TimeUnit.SECONDS)
         assertTrue("Request timeout", completed)
-        assertNotNull("Fallback ke NetEase harus menemukan lirik Bunga Maaf", result)
-        assertTrue("Lirik fallback harus memiliki baris lirik", result!!.lines.isNotEmpty())
+        assertNotNull("Pencarian harus menemukan lirik Bunga Maaf by The Lantis", result)
+        assertTrue("Lirik harus memiliki baris lirik", result!!.lines.isNotEmpty())
         assertTrue("Konten lirik raw tidak boleh kosong", result!!.rawLrc.isNotBlank())
     }
 }

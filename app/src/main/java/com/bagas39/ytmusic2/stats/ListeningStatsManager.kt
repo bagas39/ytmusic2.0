@@ -2,6 +2,8 @@ package com.bagas39.ytmusic2.stats
 
 import android.content.Context
 import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
@@ -17,6 +19,7 @@ class ListeningStatsManager(context: Context) {
     }
     private val pendingSnapshot = AtomicReference<ListeningStatsStore.PersistSnapshot?>(null)
     private val persistScheduled = AtomicBoolean(false)
+    private val isShutDown = AtomicBoolean(false)
 
     var onAutoDownloadSuggested: ((candidate: AutoDownloadCandidate, mode: SmartAutoDownloadMode) -> Unit)? = null
 
@@ -130,7 +133,7 @@ class ListeningStatsManager(context: Context) {
         synchronized(lock) {
             val snapshot = store.recordAdsSkipped(count, durationSeconds)
             persistIfDirtyLocked()
-            persistExecutor.execute {
+            enqueuePersistTask {
                 legacyPrefs.edit()
                     .putInt(KEY_LEGACY_ADS_SKIPPED, snapshot.totalAdsSkipped)
                     .putInt(KEY_LEGACY_AD_SECONDS, snapshot.totalAdSecondsSaved)
@@ -189,7 +192,7 @@ class ListeningStatsManager(context: Context) {
             store.clearListeningHistory(includeAdStats = includeAdStats)
             persistIfDirtyLocked()
             if (includeAdStats) {
-                persistExecutor.execute {
+                enqueuePersistTask {
                     legacyPrefs.edit()
                         .putInt(KEY_LEGACY_ADS_SKIPPED, 0)
                         .putInt(KEY_LEGACY_AD_SECONDS, 0)
@@ -203,6 +206,36 @@ class ListeningStatsManager(context: Context) {
         synchronized(lock) {
             store.flush()
             persistIfDirtyLocked()
+        }
+    }
+
+    fun shutdown(flushSync: Boolean = true) {
+        if (!isShutDown.compareAndSet(false, true)) return
+        val payloadToWrite: String? = synchronized(lock) {
+            if (flushSync) {
+                store.flush()
+                val fresh = if (store.isDirty) {
+                    store.captureSnapshot().also { store.markPersisted() }
+                } else {
+                    null
+                }
+                val pending = pendingSnapshot.getAndSet(null)
+                (fresh ?: pending)?.let { ListeningStatsStore.serializeSnapshot(it) }
+            } else {
+                pendingSnapshot.set(null)
+                null
+            }
+        }
+        if (payloadToWrite != null) {
+            statsPrefs.edit()
+                .putString(KEY_STATS_PAYLOAD, payloadToWrite)
+                .apply()
+        }
+        persistExecutor.shutdown()
+        try {
+            persistExecutor.awaitTermination(200, TimeUnit.MILLISECONDS)
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
         }
     }
 
@@ -221,20 +254,27 @@ class ListeningStatsManager(context: Context) {
     }
 
     private fun persistIfDirtyLocked() {
-        if (!store.isDirty) return
+        if (!store.isDirty || isShutDown.get()) return
         val snapshot = store.captureSnapshot()
         store.markPersisted()
         pendingSnapshot.set(snapshot)
         if (persistScheduled.compareAndSet(false, true)) {
-            persistExecutor.execute {
+            enqueuePersistTask {
                 drainPendingSnapshots()
             }
         }
     }
 
+    private fun enqueuePersistTask(block: () -> Unit) {
+        if (isShutDown.get()) return
+        try {
+            persistExecutor.execute(block)
+        } catch (_: RejectedExecutionException) {}
+    }
+
     private fun drainPendingSnapshots() {
         try {
-            while (true) {
+            while (!isShutDown.get()) {
                 val snapshot = pendingSnapshot.getAndSet(null) ?: break
                 val payload = ListeningStatsStore.serializeSnapshot(snapshot)
                 statsPrefs.edit()
@@ -243,8 +283,8 @@ class ListeningStatsManager(context: Context) {
             }
         } finally {
             persistScheduled.set(false)
-            if (pendingSnapshot.get() != null && persistScheduled.compareAndSet(false, true)) {
-                persistExecutor.execute {
+            if (!isShutDown.get() && pendingSnapshot.get() != null && persistScheduled.compareAndSet(false, true)) {
+                enqueuePersistTask {
                     drainPendingSnapshots()
                 }
             }

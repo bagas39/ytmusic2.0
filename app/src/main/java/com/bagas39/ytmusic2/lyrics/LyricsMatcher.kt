@@ -97,16 +97,24 @@ internal object LyricsMatcher {
             .trim()
     }
 
-    fun titlesMatch(normTrack: String, normTargetTitle: String): Boolean {
-        if (normTrack.isEmpty() || normTargetTitle.isEmpty()) return false
-        if (normTrack == normTargetTitle) return true
+    private fun normalizedTermsMatch(first: String, second: String): Boolean {
+        if (first.isEmpty() || second.isEmpty()) return false
+        if (first == second) return true
 
-        val shorter = if (normTrack.length <= normTargetTitle.length) normTrack else normTargetTitle
-        val longer = if (normTrack.length <= normTargetTitle.length) normTargetTitle else normTrack
+        val shorter = if (first.length <= second.length) first else second
+        val longer = if (first.length <= second.length) second else first
         if (shorter.length >= 4) {
             return longer.contains(shorter)
         }
         return Regex("""(?:^|\s)${Regex.escape(shorter)}(?:\s|$)""").containsMatchIn(longer)
+    }
+
+    fun titlesMatch(normTrack: String, normTargetTitle: String): Boolean {
+        return normalizedTermsMatch(normTrack, normTargetTitle)
+    }
+
+    fun artistsMatch(normCandidateArtist: String, normTargetArtist: String): Boolean {
+        return normalizedTermsMatch(normCandidateArtist, normTargetArtist)
     }
 
     fun shouldAcceptLrclibCandidate(
@@ -136,7 +144,7 @@ internal object LyricsMatcher {
         if (normTargetArtist.isNotEmpty() && normArtist.isNotEmpty()) {
             when {
                 normArtist == normTargetArtist -> score += 35
-                normArtist.contains(normTargetArtist) || normTargetArtist.contains(normArtist) -> score += 20
+                artistsMatch(normArtist, normTargetArtist) -> score += 20
             }
         }
         if (candidateDurationSec > 0.0 && candidateDurationSec < 15.0 && (targetDurationSec <= 0.0 || targetDurationSec > 30.0)) {

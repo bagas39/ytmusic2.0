@@ -157,8 +157,9 @@ fun KaraokeLyricsBottomSheet(
 
     LaunchedEffect(visible) {
         if (visible) {
+            val wasAlreadyRendered = isRendered
             isRendered = true
-            if (!sheetState.isVisible || sheetState.targetValue == SheetValue.Hidden) {
+            if (wasAlreadyRendered && (!sheetState.isVisible || sheetState.targetValue == SheetValue.Hidden)) {
                 try {
                     sheetState.show()
                 } catch (e: CancellationException) {
@@ -735,7 +736,7 @@ private fun LyricLineItem(
 
     val isInteractiveLine = isSynced && line.timeMs >= 0L
     val timeLabel = if (isInteractiveLine) {
-        FormatUtils.formatDuration(line.timeMs.toInt())
+        FormatUtils.formatDuration(line.timeMs)
     } else {
         ""
     }
@@ -1010,7 +1011,7 @@ private fun LyricsPlaybackFooter(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = FormatUtils.formatDuration(shownPosMs.toInt()),
+                        text = FormatUtils.formatDuration(shownPosMs),
                         color = LyricsPalette.TextUpcoming,
                         fontSize = 11.5.sp,
                         fontFamily = FontFamily.Monospace
@@ -1023,6 +1024,7 @@ private fun LyricsPlaybackFooter(
                             dragValueMs = newVal.coerceIn(0f, safeDuration)
                         },
                         onValueChangeFinished = {
+                            if (!isDragging) return@Slider
                             val targetMs = dragValueMs.toLong().coerceIn(0L, durationMs.coerceAtLeast(0L))
                             isDragging = false
                             onSeekTo(targetMs)
@@ -1039,7 +1041,7 @@ private fun LyricsPlaybackFooter(
                     )
 
                     Text(
-                        text = FormatUtils.formatDuration(durationMs.toInt()),
+                        text = FormatUtils.formatDuration(durationMs),
                         color = LyricsPalette.TextMuted,
                         fontSize = 11.5.sp,
                         fontFamily = FontFamily.Monospace

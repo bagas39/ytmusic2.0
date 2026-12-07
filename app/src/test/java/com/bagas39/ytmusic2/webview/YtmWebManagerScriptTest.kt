@@ -103,11 +103,21 @@ class YtmWebManagerScriptTest {
 
         assertTrue(script.contains("window._ytmAudioFocusPaused"))
         assertTrue(script.contains("function revivePlayback(reason, skipYouThereCheck)"))
-        assertTrue(script.contains("if (!skipYouThereCheck)"))
+        assertTrue(script.contains("if (!skipYouThereCheck && checkYouThere())"))
         assertTrue(script.contains("revivePlayback('you-there confirmed', true)"))
         assertTrue(script.contains("window._ytmFastSkipRaf"))
         assertTrue(script.contains("window._ytmLastYouThereTime"))
         assertTrue(script.contains("window._ytmAdObsTimer"))
+        assertFalse(
+            "ytm-miniplayer-fix-style must not re-hide #ytm-visualizer-overlay",
+            script.contains("ytmusic-app-layout:not([player-page-open]) #ytm-visualizer-overlay")
+        )
+        assertFalse("WebView script must use ES5 loops instead of Array.from", script.contains("Array.from"))
+        assertFalse("WebView script must use ES5 loops instead of .findIndex(", script.contains(".findIndex("))
+        assertTrue(dismissBody.contains("upsellBtnRegex"))
+        assertTrue(script.contains("function isElementActive(el, ignoreCssHidden)"))
+        assertTrue(script.contains("e.ctrlKey || e.altKey || e.metaKey || e.repeat"))
+        assertTrue(script.contains("isSelfPauseBtn"))
     }
 
     @Test
@@ -120,6 +130,7 @@ class YtmWebManagerScriptTest {
             YtmWebManager.buildResumePlaybackScript(),
             YtmWebManager.buildPauseForAudioFocusScript(),
             YtmWebManager.buildResumeFromAudioFocusScript(),
+            YtmWebManager.buildClearAudioFocusPauseScript(),
             YtmWebManager.buildSeekToScript(12345L)
         )
         actionScripts.forEach { script ->
@@ -149,6 +160,10 @@ class YtmWebManagerScriptTest {
         val resumeFocusScript = YtmWebManager.buildResumeFromAudioFocusScript()
         assertTrue(resumeFocusScript.contains("window._ytmAudioFocusPaused = false;"))
         assertTrue(resumeFocusScript.contains("window._ytmUserIntentPlaying = true;"))
+
+        val clearFocusScript = YtmWebManager.buildClearAudioFocusPauseScript()
+        assertTrue(clearFocusScript.contains("window._ytmAudioFocusPaused = false;"))
+        assertFalse(clearFocusScript.contains("_ytmUserIntentPlaying"))
     }
 
     @Test

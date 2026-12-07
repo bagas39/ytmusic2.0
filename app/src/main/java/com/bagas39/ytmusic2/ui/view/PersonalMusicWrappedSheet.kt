@@ -84,8 +84,9 @@ fun PersonalMusicWrappedSheet(
 
     LaunchedEffect(visible) {
         if (visible) {
+            val wasAlreadyRendered = isRendered
             isRendered = true
-            if (!sheetState.isVisible || sheetState.targetValue == SheetValue.Hidden) {
+            if (wasAlreadyRendered && (!sheetState.isVisible || sheetState.targetValue == SheetValue.Hidden)) {
                 try {
                     sheetState.show()
                 } catch (e: CancellationException) {

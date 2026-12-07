@@ -241,4 +241,33 @@ class FileUtilsTest {
             SongDownloader.findMatchingAudioFile(files, "Rockstar", "N.E.R.D.")?.name
         )
     }
+
+    @Test
+    fun sanitizesLeadingDotsSpacesYtmBylinesDoubleArtistAndHdPromoSuffix() {
+        assertEquals("Artist", SongDownloader.sanitizeFilenameComponent("../Artist"))
+        assertEquals("Artist", SongDownloader.sanitizeFilenameComponent("Artist/.."))
+        assertEquals("Daft Punk", SongDownloader.extractPrimaryArtist("Daft Punk • Random Access Memories • 2013"))
+        assertEquals("Daft Punk - %(title)s.%(ext)s", SongDownloader.buildOutputTemplate("Get Lucky", "Daft Punk • Random Access Memories • 2013"))
+        assertEquals("song", SongDownloader.stripPromoSuffix("Song (Official Audio HD)"))
+
+        val dir = tempFolder.newFolder("double_artist")
+        val doubled = File(dir, "Daft Punk - Daft Punk - Get Lucky.mp3").apply { writeText("mp3") }
+        val matched = SongDownloader.findMatchingAudioFile(listOf(doubled), "Get Lucky", "Daft Punk • 2013")
+        assertNotNull(matched)
+        assertEquals(doubled.name, matched?.name)
+    }
+
+    @Test
+    fun moveStrayThumbnailsCleansStaleAlternateCoverExtensions() {
+        val dlDir = tempFolder.newFolder("dl_cover_replace")
+        val coversDir = tempFolder.newFolder("covers_replace")
+        val staleWebp = File(coversDir, "Artist - Track.webp").apply { writeText("old-webp") }
+        File(dlDir, "Artist - Track.jpg").apply { writeText("new-jpg") }
+
+        FileUtils.moveStrayThumbnails(dlDir, coversDir)
+
+        assertFalse(staleWebp.exists())
+        val currentCover = FileUtils.findCompanionCoverFile(coversDir, "Artist - Track")
+        assertEquals("Artist - Track.jpg", currentCover?.name)
+    }
 }

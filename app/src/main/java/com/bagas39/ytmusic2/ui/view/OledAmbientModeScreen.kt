@@ -276,7 +276,7 @@ fun OledAmbientModeOverlay(
 
         fun applyImmersiveMode() {
             if (window == null) return
-            window.decorView.setBackgroundColor(android.graphics.Color.BLACK)
+            window.decorView.background = android.graphics.drawable.ColorDrawable(android.graphics.Color.BLACK)
             @Suppress("DEPRECATION")
             window.statusBarColor = android.graphics.Color.BLACK
             @Suppress("DEPRECATION")
@@ -1193,9 +1193,7 @@ private fun AmbientProgressSection(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text(
-                    text = FormatUtils.formatDuration(
-                        safePositionMs.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
-                    ),
+                    text = FormatUtils.formatDuration(safePositionMs),
                     color = AmbientPalette.TextMuted,
                     fontSize = 12.sp,
                     fontFamily = FontFamily.Monospace
@@ -1212,9 +1210,9 @@ private fun AmbientProgressSection(
     }
 
     val safeDurationMs = durationMs.coerceAtLeast(0L)
-    var isDragging by remember(trackKey, safeDurationMs) { mutableStateOf(false) }
-    var dragPositionMs by remember(trackKey, safeDurationMs) { mutableFloatStateOf(0f) }
     val clampedPosition = safePositionMs.coerceAtMost(safeDurationMs)
+    var isDragging by remember(trackKey, safeDurationMs) { mutableStateOf(false) }
+    var dragPositionMs by remember(trackKey, safeDurationMs) { mutableFloatStateOf(clampedPosition.toFloat()) }
     val sliderValue = if (isDragging) {
         dragPositionMs.coerceIn(0f, safeDurationMs.toFloat())
     } else {
@@ -1233,6 +1231,7 @@ private fun AmbientProgressSection(
                 dragPositionMs = nextValue.coerceIn(0f, safeDurationMs.toFloat())
             },
             onValueChangeFinished = {
+                if (!isDragging) return@Slider
                 val targetMs = dragPositionMs.toLong().coerceIn(0L, safeDurationMs)
                 isDragging = false
                 onSeekTo(targetMs)
@@ -1252,17 +1251,13 @@ private fun AmbientProgressSection(
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Text(
-                text = FormatUtils.formatDuration(
-                    displayPositionMs.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
-                ),
+                text = FormatUtils.formatDuration(displayPositionMs),
                 color = AmbientPalette.TextMuted,
                 fontSize = 12.sp,
                 fontFamily = FontFamily.Monospace
             )
             Text(
-                text = FormatUtils.formatDuration(
-                    safeDurationMs.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
-                ),
+                text = FormatUtils.formatDuration(safeDurationMs),
                 color = AmbientPalette.TextMuted,
                 fontSize = 12.sp,
                 fontFamily = FontFamily.Monospace

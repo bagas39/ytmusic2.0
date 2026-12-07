@@ -25,6 +25,9 @@ import android.support.v4.media.session.MediaSessionCompat
 import android.support.v4.media.session.PlaybackStateCompat
 import androidx.core.app.NotificationCompat
 import androidx.media.session.MediaButtonReceiver
+import java.io.ByteArrayOutputStream
+import java.io.IOException
+import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.Executors
@@ -66,6 +69,7 @@ class MusicBackgroundService : Service() {
     companion object {
         const val CHANNEL_ID = "ytm_playback_channel"
         const val NOTIFICATION_ID = 101
+        private const val MAX_ARTWORK_BYTES = 4 * 1024 * 1024
 
         const val ACTION_PREV = "com.bagas39.ytmusic2.ACTION_PREV"
         const val ACTION_PLAY = "com.bagas39.ytmusic2.ACTION_PLAY"
@@ -153,8 +157,19 @@ class MusicBackgroundService : Service() {
         updateMediaSessionState()
     }
 
+    private data class ArtworkFetchResult(
+        val bitmap: Bitmap?,
+        val isTransientFailure: Boolean
+    )
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent == null || (controlCallback == null && intent.action != ACTION_UPDATE_SONG)) {
+        if (intent == null || controlCallback == null) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                startForegroundSafely(buildNotification())
+                @Suppress("DEPRECATION")
+                stopForeground(STOP_FOREGROUND_REMOVE)
+            }
+            releaseWakeLock()
             stopSelf()
             return START_NOT_STICKY
         }
@@ -212,14 +227,24 @@ class MusicBackgroundService : Service() {
                 if (artworkSource != currentArtworkUrl) {
                     currentArtworkUrl = artworkSource
                     currentArtworkBitmap = null
-                    loadArtworkAsync(artworkSource)
+                    if (artworkSource.isNotBlank()) {
+                        loadArtworkAsync(artworkSource)
+                    }
                 }
                 updateMediaSessionState()
             }
         }
 
-        val notification = buildNotification()
-        try {
+        if (!startForegroundSafely(buildNotification())) {
+            releaseWakeLock()
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        return START_NOT_STICKY
+    }
+
+    private fun startForegroundSafely(notification: Notification): Boolean {
+        return try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 startForeground(
                     NOTIFICATION_ID,
@@ -229,12 +254,10 @@ class MusicBackgroundService : Service() {
             } else {
                 startForeground(NOTIFICATION_ID, notification)
             }
+            true
         } catch (_: Exception) {
-            releaseWakeLock()
-            stopSelf()
-            return START_NOT_STICKY
+            false
         }
-        return START_NOT_STICKY
     }
 
     private fun updateMediaSessionState() {
@@ -292,7 +315,7 @@ class MusicBackgroundService : Service() {
         artworkExecutor.execute {
             if (isDestroyed) return@execute
 
-            val bitmap: Bitmap? = try {
+            val fetchResult: ArtworkFetchResult = try {
                 if (source.startsWith("http://") || source.startsWith("https://")) {
                     val conn = (URL(source).openConnection() as HttpURLConnection).apply {
                         connectTimeout = 5000
@@ -301,8 +324,14 @@ class MusicBackgroundService : Service() {
                         connect()
                     }
                     try {
-                        val bytes = conn.inputStream.use { it.readBytes() }
-                        decodeSampledBitmap(bytes, 512)
+                        val code = conn.responseCode
+                        if (code !in 200..299) {
+                            ArtworkFetchResult(null, isTransientFailure = code >= 500 || code == 429)
+                        } else {
+                            val bytes = conn.inputStream.use { readStreamBounded(it, MAX_ARTWORK_BYTES) }
+                            val decoded = bytes?.let { decodeSampledBitmap(it, 512) }
+                            ArtworkFetchResult(decoded, isTransientFailure = false)
+                        }
                     } finally {
                         conn.disconnect()
                     }
@@ -311,22 +340,21 @@ class MusicBackgroundService : Service() {
                     try {
                         retriever.setDataSource(source)
                         val embedded = retriever.embeddedPicture
-                        if (embedded != null) {
-                            decodeSampledBitmap(embedded, 512)
-                        } else {
-                            null
-                        }
+                        val decoded = if (embedded != null) decodeSampledBitmap(embedded, 512) else null
+                        ArtworkFetchResult(decoded, isTransientFailure = false)
                     } finally {
                         try {
                             retriever.release()
                         } catch (_: Exception) {}
                     }
                 }
+            } catch (_: IOException) {
+                ArtworkFetchResult(null, isTransientFailure = true)
             } catch (_: Exception) {
-                null
+                ArtworkFetchResult(null, isTransientFailure = false)
             }
 
-            val sanitized = bitmap?.let { sanitizeBitmap(it) }
+            val sanitized = fetchResult.bitmap?.let { sanitizeBitmap(it) }
 
             mainHandler.post {
                 if (isDestroyed) {
@@ -335,8 +363,10 @@ class MusicBackgroundService : Service() {
                 }
                 if (source == currentArtworkUrl) {
                     if (sanitized == null) {
-                        currentArtworkUrl = ""
                         currentArtworkBitmap = null
+                        if (fetchResult.isTransientFailure) {
+                            currentArtworkUrl = ""
+                        }
                     } else {
                         currentArtworkBitmap = sanitized
                     }
@@ -347,6 +377,20 @@ class MusicBackgroundService : Service() {
                 }
             }
         }
+    }
+
+    private fun readStreamBounded(input: InputStream, maxBytes: Int): ByteArray? {
+        val out = ByteArrayOutputStream()
+        val buf = ByteArray(8192)
+        var total = 0
+        while (true) {
+            val read = input.read(buf)
+            if (read < 0) break
+            total += read
+            if (total > maxBytes) return null
+            out.write(buf, 0, read)
+        }
+        return out.toByteArray()
     }
 
     private fun decodeSampledBitmap(bytes: ByteArray, maxDim: Int): Bitmap? {

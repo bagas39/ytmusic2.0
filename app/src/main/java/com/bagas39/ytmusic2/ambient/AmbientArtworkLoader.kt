@@ -48,11 +48,12 @@ object AmbientArtworkLoader {
         }
 
         val isRemote = trimmed.startsWith("http://") || trimmed.startsWith("https://")
-        val cacheKey = buildCacheKey(trimmed, isRemote)
-        val cached = synchronized(cache) { cache.get(cacheKey) }
-        if (cached != null && !cached.isRecycled) {
-            onState(AmbientArtworkState.Ready(cached))
-            return
+        if (isRemote) {
+            val cached = synchronized(cache) { cache.get(trimmed) }
+            if (cached != null && !cached.isRecycled) {
+                onState(AmbientArtworkState.Ready(cached))
+                return
+            }
         }
 
         onState(AmbientArtworkState.Loading)
@@ -60,6 +61,7 @@ object AmbientArtworkLoader {
         executor.execute {
             if (gen != requestGeneration.get()) return@execute
 
+            val cacheKey = buildCacheKey(trimmed, isRemote)
             val workerCached = synchronized(cache) { cache.get(cacheKey) }
             if (workerCached != null && !workerCached.isRecycled) {
                 mainHandler.post {
@@ -72,7 +74,7 @@ object AmbientArtworkLoader {
 
             val sanitized = try {
                 val rawBitmap = if (isRemote) {
-                    loadRemoteBitmap(trimmed)
+                    loadRemoteBitmap(trimmed, gen)
                 } else {
                     loadLocalBitmap(trimmed)
                 }
@@ -99,15 +101,12 @@ object AmbientArtworkLoader {
                 null
             }
 
-            if (gen != requestGeneration.get()) {
-                if (sanitized != null && !sanitized.isRecycled) {
-                    sanitized.recycle()
-                }
-                return@execute
-            }
-
             if (sanitized != null && !sanitized.isRecycled) {
                 synchronized(cache) { cache.put(cacheKey, sanitized) }
+            }
+
+            if (gen != requestGeneration.get()) {
+                return@execute
             }
 
             mainHandler.post {
@@ -148,11 +147,12 @@ object AmbientArtworkLoader {
         return null
     }
 
-    private fun loadRemoteBitmap(url: String): Bitmap? {
+    private fun loadRemoteBitmap(url: String, gen: Long): Bitmap? {
         val upgradedUrl = url.replace(googleSizeRegex, "=w544-h544-l90-rj")
         if (upgradedUrl != url) {
             fetchBitmapFromUrl(upgradedUrl)?.let { return it }
         }
+        if (gen != requestGeneration.get()) return null
         return fetchBitmapFromUrl(url)
     }
 

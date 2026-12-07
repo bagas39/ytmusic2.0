@@ -110,7 +110,12 @@ class StreamMediaOptimizerScriptTest {
         assertTrue(script.contains("_ytmVizObsLayout"))
         assertTrue(script.contains("_ytmVizObsPage"))
         assertFalse(script.contains("_hasVisualizerObserver"))
+        assertTrue(script.contains("ensureVisualizerObservers()"))
         assertTrue(script.contains("wasPlaying ? 15000 : 600000"))
         assertTrue(script.contains("curVid !== pending.vid"))
+        assertTrue(script.contains("var canReload ="))
+        assertTrue(script.contains("v.addEventListener('seeking'"))
+        assertTrue(script.contains("isFinite(n) && n > 0"))
+        assertTrue(script.contains("|| 999999999"))
     }
 }

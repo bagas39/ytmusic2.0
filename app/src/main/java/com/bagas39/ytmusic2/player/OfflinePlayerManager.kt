@@ -76,9 +76,13 @@ class OfflinePlayerManager {
         }
 
     fun setPlaylist(files: List<File>) {
+        val hadActiveTrack = mediaPlayer != null && currentSong != null
         if (!isShuffle || playlist.isEmpty()) {
             originalPlaylist = files
             syncPlaylistOrder(preserveCurrentSong = true)
+            if (hadActiveTrack && currentIndex < 0) {
+                stop()
+            }
             return
         }
 
@@ -93,6 +97,9 @@ class OfflinePlayerManager {
             playlist.indexOfFirst { it.absolutePath == currentFile.absolutePath }
         } else {
             -1
+        }
+        if (hadActiveTrack && currentIndex < 0) {
+            stop()
         }
     }
 
@@ -199,7 +206,13 @@ class OfflinePlayerManager {
                         onTrackPrepared?.invoke(file, currentIndex, playlist.size, duration)
                         onPlaybackStateChanged?.invoke(false)
                     } else {
-                        mp.start()
+                        try {
+                            mp.start()
+                        } catch (_: Exception) {
+                            onError?.invoke("Gagal memulai pemutaran audio offline")
+                            stop()
+                            return@setOnPreparedListener
+                        }
                         startSeekUpdater()
                         onTrackPrepared?.invoke(file, currentIndex, playlist.size, duration)
                         onPlaybackStateChanged?.invoke(true)
