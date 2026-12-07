@@ -131,17 +131,17 @@ androidComponents.onVariants { variant ->
 }
 
 dependencies {
-    implementation("androidx.core:core-ktx:1.12.0")
+    implementation(libs.androidx.core.ktx)
     implementation("androidx.appcompat:appcompat:1.6.1")
     implementation("com.google.android.material:material:1.11.0")
     implementation("androidx.constraintlayout:constraintlayout:2.1.4")
     implementation("androidx.media:media:1.7.0")
 
-    implementation(platform("androidx.compose:compose-bom:2024.10.00"))
+    implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.compose.ui)
     implementation(libs.androidx.compose.ui.graphics)
     implementation(libs.androidx.compose.material3)
-    implementation("androidx.activity:activity-compose:1.9.3")
+    implementation(libs.androidx.activity.compose)
     implementation("io.github.junkfood02.youtubedl-android:library:$youtubedlVersion")
     ytdlpLibraryAar("io.github.junkfood02.youtubedl-android:library:$youtubedlVersion@aar")
 

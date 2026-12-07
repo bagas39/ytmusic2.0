@@ -40,7 +40,8 @@ class LyricsRepositoryTest {
 
         LyricsRepository.getLyricsAsync(
             title = "Bunga Maaf",
-            artist = "The Lantis"
+            artist = "The Lantis",
+            ignoreLocalCache = true
         ) { res ->
             result = res
             latch.countDown()

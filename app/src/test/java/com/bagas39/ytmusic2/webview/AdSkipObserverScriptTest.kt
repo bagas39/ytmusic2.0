@@ -19,6 +19,6 @@ class AdSkipObserverScriptTest {
         )
         assertTrue(script.contains("video_id=([\\w-]{11})"))
         assertTrue(script.contains("noid:"))
-        assertTrue(script.contains("playerLegacyDesktopWatchAdsRenderer") || script.contains("instreamVideoAdRenderer"))
+        assertTrue(script.contains("instreamVideoAdRenderer"))
     }
 }

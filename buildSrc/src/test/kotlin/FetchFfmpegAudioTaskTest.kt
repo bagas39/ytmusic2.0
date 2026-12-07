@@ -3,6 +3,7 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 import org.gradle.api.GradleException
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -58,7 +59,42 @@ class FetchFfmpegAudioTaskTest {
             assertTrue(File(outDir, "$abi/libffmpeg.so").isFile)
             assertTrue(File(outDir, "$abi/libffprobe.so").isFile)
             assertTrue(File(outDir, "$abi/libavcodec.so").isFile)
+            assertTrue(File(outDir, "$abi/libavformat.so").isFile)
+            assertTrue(File(outDir, "$abi/libavutil.so").isFile)
+            assertTrue(File(outDir, "$abi/libswresample.so").isFile)
         }
+    }
+
+    @Test
+    fun zipSlipEntriesOutsideJniAbiDirAreIgnored() {
+        val zipFile = tempFolder.newFile("ffmpeg-zipslip.zip")
+        ZipOutputStream(zipFile.outputStream()).use { out ->
+            for (abi in listOf("arm64-v8a", "armeabi-v7a", "x86", "x86_64")) {
+                for (lib in listOf(
+                    "libffmpeg.so",
+                    "libffprobe.so",
+                    "libavcodec.so",
+                    "libavformat.so",
+                    "libavutil.so",
+                    "libswresample.so"
+                )) {
+                    out.putNextEntry(ZipEntry("jni/$abi/$lib"))
+                    out.write("elf-$abi-$lib".toByteArray())
+                    out.closeEntry()
+                }
+            }
+            out.putNextEntry(ZipEntry("jni/../evil.so"))
+            out.write("evil".toByteArray())
+            out.closeEntry()
+        }
+
+        val parentDir = tempFolder.newFolder("zipslip-parent")
+        val outDir = File(parentDir, "jni-out")
+        FfmpegAudioBundleExtractor.extractJniLibs(zipFile, outDir)
+
+        assertFalse(File(parentDir, "evil.so").exists())
+        assertFalse(File(outDir, "evil.so").exists())
+        assertTrue(File(outDir, "arm64-v8a/libffmpeg.so").isFile)
     }
 
     @Test(expected = GradleException::class)

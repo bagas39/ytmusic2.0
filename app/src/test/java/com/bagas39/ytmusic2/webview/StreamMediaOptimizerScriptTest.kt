@@ -117,5 +117,7 @@ class StreamMediaOptimizerScriptTest {
         assertTrue(script.contains("v.addEventListener('seeking'"))
         assertTrue(script.contains("isFinite(n) && n > 0"))
         assertTrue(script.contains("|| 999999999"))
+        assertTrue(script.contains("document.body.contains(existing.parentElement)"))
+        assertFalse("Android 7 WebView must not rely on Node.isConnected", script.contains(".isConnected"))
     }
 }

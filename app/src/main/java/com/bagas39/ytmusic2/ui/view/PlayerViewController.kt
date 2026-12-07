@@ -17,6 +17,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -60,6 +61,11 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.LocalContext
@@ -605,34 +611,69 @@ class PlayerViewController(private val rootView: View) {
                                             fontFamily = FontFamily.Monospace
                                         )
 
-                                        Slider(
-                                            value = displayMs.toFloat().coerceIn(0f, safeMax),
-                                            onValueChange = { newVal ->
-                                                if (!isDraggingSliderState) {
-                                                    isDraggingSliderState = true
-                                                    onSeekTrackingChanged?.invoke(true)
-                                                }
-                                                sliderDragValueState = newVal
-                                            },
-                                            onValueChangeFinished = {
-                                                if (!isDraggingSliderState) return@Slider
-                                                val targetMs = sliderDragValueState.toInt()
-                                                offlineCurrentMsState = targetMs
-                                                isDraggingSliderState = false
-                                                onSeekTrackingChanged?.invoke(false)
-                                                onSeekTo?.invoke(targetMs)
-                                            },
-                                            valueRange = 0f..safeMax,
+                                        var isSeekFocused by remember { mutableStateOf(false) }
+                                        Box(
                                             modifier = Modifier
                                                 .weight(1f)
                                                 .padding(horizontal = 8.dp)
-                                                .height(32.dp),
-                                            colors = SliderDefaults.colors(
-                                                thumbColor = YtmPalette.AccentTextOnDark,
-                                                activeTrackColor = YtmPalette.CrimsonPrimary,
-                                                inactiveTrackColor = YtmPalette.ControlSurface
+                                                .then(
+                                                    if (isSeekFocused) {
+                                                        Modifier.border(1.5.dp, YtmPalette.FocusRing, RoundedCornerShape(10.dp))
+                                                    } else {
+                                                        Modifier
+                                                    }
+                                                )
+                                        ) {
+                                            Slider(
+                                                value = displayMs.toFloat().coerceIn(0f, safeMax),
+                                                onValueChange = { newVal ->
+                                                    if (!isDraggingSliderState) {
+                                                        isDraggingSliderState = true
+                                                        onSeekTrackingChanged?.invoke(true)
+                                                    }
+                                                    sliderDragValueState = newVal
+                                                },
+                                                onValueChangeFinished = {
+                                                    if (!isDraggingSliderState) return@Slider
+                                                    val targetMs = sliderDragValueState.toInt()
+                                                    offlineCurrentMsState = targetMs
+                                                    isDraggingSliderState = false
+                                                    onSeekTrackingChanged?.invoke(false)
+                                                    onSeekTo?.invoke(targetMs)
+                                                },
+                                                valueRange = 0f..safeMax,
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .height(32.dp)
+                                                    .onFocusChanged { isSeekFocused = it.hasFocus }
+                                                    .onPreviewKeyEvent { keyEvent ->
+                                                        if (keyEvent.type != KeyEventType.KeyDown) {
+                                                            return@onPreviewKeyEvent false
+                                                        }
+                                                        val maxMs = offlineTotalMsState.coerceAtLeast(0)
+                                                        when (keyEvent.key) {
+                                                            Key.DirectionLeft -> {
+                                                                val targetMs = (offlineCurrentMsState - 5_000).coerceIn(0, maxMs)
+                                                                offlineCurrentMsState = targetMs
+                                                                onSeekTo?.invoke(targetMs)
+                                                                true
+                                                            }
+                                                            Key.DirectionRight -> {
+                                                                val targetMs = (offlineCurrentMsState + 5_000).coerceIn(0, maxMs)
+                                                                offlineCurrentMsState = targetMs
+                                                                onSeekTo?.invoke(targetMs)
+                                                                true
+                                                            }
+                                                            else -> false
+                                                        }
+                                                    },
+                                                colors = SliderDefaults.colors(
+                                                    thumbColor = YtmPalette.AccentTextOnDark,
+                                                    activeTrackColor = YtmPalette.CrimsonPrimary,
+                                                    inactiveTrackColor = YtmPalette.ControlSurface
+                                                )
                                             )
-                                        )
+                                        }
 
                                         Text(
                                             text = FormatUtils.formatDuration(offlineTotalMsState),

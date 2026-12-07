@@ -12,6 +12,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -1220,32 +1221,63 @@ private fun AmbientProgressSection(
     }
     val displayPositionMs = sliderValue.toLong().coerceIn(0L, safeDurationMs)
 
+    var isSeekFocused by remember { mutableStateOf(false) }
+
     Column(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
-        Slider(
-            value = sliderValue.coerceIn(0f, safeDurationMs.toFloat()),
-            onValueChange = { nextValue ->
-                isDragging = true
-                dragPositionMs = nextValue.coerceIn(0f, safeDurationMs.toFloat())
-            },
-            onValueChangeFinished = {
-                if (!isDragging) return@Slider
-                val targetMs = dragPositionMs.toLong().coerceIn(0L, safeDurationMs)
-                isDragging = false
-                onSeekTo(targetMs)
-            },
-            valueRange = 0f..safeDurationMs.toFloat(),
-            colors = SliderDefaults.colors(
-                thumbColor = AmbientPalette.TextPrimary,
-                activeTrackColor = AmbientPalette.ActiveBorder,
-                inactiveTrackColor = AmbientPalette.TrackInactive
-            ),
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .semantics { contentDescription = "Penggeser posisi lagu" }
-        )
+                .then(
+                    if (isSeekFocused) {
+                        Modifier.border(1.5.dp, AmbientPalette.FocusRing, RoundedCornerShape(10.dp))
+                    } else {
+                        Modifier
+                    }
+                )
+        ) {
+            Slider(
+                value = sliderValue.coerceIn(0f, safeDurationMs.toFloat()),
+                onValueChange = { nextValue ->
+                    isDragging = true
+                    dragPositionMs = nextValue.coerceIn(0f, safeDurationMs.toFloat())
+                },
+                onValueChangeFinished = {
+                    if (!isDragging) return@Slider
+                    val targetMs = dragPositionMs.toLong().coerceIn(0L, safeDurationMs)
+                    isDragging = false
+                    onSeekTo(targetMs)
+                },
+                valueRange = 0f..safeDurationMs.toFloat(),
+                colors = SliderDefaults.colors(
+                    thumbColor = AmbientPalette.TextPrimary,
+                    activeTrackColor = AmbientPalette.ActiveBorder,
+                    inactiveTrackColor = AmbientPalette.TrackInactive
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .onFocusChanged { isSeekFocused = it.hasFocus }
+                    .onPreviewKeyEvent { keyEvent ->
+                        if (keyEvent.type != KeyEventType.KeyDown) {
+                            return@onPreviewKeyEvent false
+                        }
+                        when (keyEvent.key) {
+                            Key.DirectionLeft -> {
+                                onSeekTo((displayPositionMs - 5_000L).coerceIn(0L, safeDurationMs))
+                                true
+                            }
+                            Key.DirectionRight -> {
+                                onSeekTo((displayPositionMs + 5_000L).coerceIn(0L, safeDurationMs))
+                                true
+                            }
+                            else -> false
+                        }
+                    }
+                    .semantics { contentDescription = "Penggeser posisi lagu" }
+            )
+        }
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween

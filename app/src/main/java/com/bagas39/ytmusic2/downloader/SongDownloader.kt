@@ -20,6 +20,7 @@ import java.io.File
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.concurrent.thread
 
 class SongDownloader(context: Context) {
@@ -152,7 +153,8 @@ class SongDownloader(context: Context) {
     private val mainHandler = Handler(Looper.getMainLooper())
     private val queue = ConcurrentLinkedQueue<DownloadTask>()
     private val pendingDuplicateChecks = HashSet<String>()
-    private val forceRequestedIds = HashSet<String>()
+    private val activeDupCheckTokens = HashMap<String, Long>()
+    private val dupCheckTokenGen = AtomicLong(0L)
     private val ytdlpLock = Any()
     private val statusNotificationIdGen = AtomicInteger(DOWNLOAD_NOTIFICATION_ID + 1)
 
@@ -279,6 +281,7 @@ class SongDownloader(context: Context) {
             onError = onError
         )
 
+        var dupCheckToken = 0L
         val shouldCheckDuplicate = synchronized(this) {
             if (activeVideoId == videoId) {
                 mainHandler.post {
@@ -296,17 +299,19 @@ class SongDownloader(context: Context) {
                 if (!pendingDuplicateChecks.add(videoId)) {
                     return
                 }
-                forceRequestedIds.remove(videoId)
+                dupCheckToken = dupCheckTokenGen.incrementAndGet()
+                activeDupCheckTokens[videoId] = dupCheckToken
                 true
             } else {
                 if (forceDownload) {
-                    forceRequestedIds.add(videoId)
+                    activeDupCheckTokens.remove(videoId)
                 }
                 false
             }
         }
 
         if (shouldCheckDuplicate) {
+            val assignedToken = dupCheckToken
             try {
                 thread(name = "ytm-dl-dup-check") {
                     try {
@@ -315,24 +320,32 @@ class SongDownloader(context: Context) {
                         } catch (_: Exception) {
                             null
                         }
-                        val suppressedByForce = synchronized(this@SongDownloader) {
-                            forceRequestedIds.contains(videoId)
+                        val stillActive = synchronized(this@SongDownloader) {
+                            activeDupCheckTokens[videoId] == assignedToken
                         }
-                        if (duplicate != null && !suppressedByForce) {
-                            mainHandler.post {
-                                onDuplicateFound?.invoke(duplicate)
+                        if (stillActive) {
+                            if (duplicate != null) {
+                                mainHandler.post {
+                                    onDuplicateFound?.invoke(duplicate)
+                                }
+                            } else {
+                                enqueueTask(task, displayTitle, onQueued, onError)
                             }
-                        } else if (!suppressedByForce) {
-                            enqueueTask(task, displayTitle, onQueued, onError)
                         }
                     } finally {
                         synchronized(this@SongDownloader) {
+                            if (activeDupCheckTokens[videoId] == assignedToken) {
+                                activeDupCheckTokens.remove(videoId)
+                            }
                             pendingDuplicateChecks.remove(videoId)
                         }
                     }
                 }
             } catch (e: Throwable) {
                 synchronized(this) {
+                    if (activeDupCheckTokens[videoId] == assignedToken) {
+                        activeDupCheckTokens.remove(videoId)
+                    }
                     pendingDuplicateChecks.remove(videoId)
                 }
                 val msg = e.message ?: "Gagal memulai pemeriksaan duplikat"
@@ -353,7 +366,6 @@ class SongDownloader(context: Context) {
         onError: ((displayTitle: String, error: String) -> Unit)?
     ) {
         synchronized(this) {
-            forceRequestedIds.remove(task.videoId)
             if (activeVideoId == task.videoId) {
                 mainHandler.post {
                     onError?.invoke(displayTitle, "Lagu ini sedang dalam proses pengunduhan")
@@ -443,9 +455,11 @@ class SongDownloader(context: Context) {
                 Thread.currentThread().interrupt()
             }
 
-            if (!isInitialized && !initFailed) {
+            if (!isInitialized) {
                 synchronized(ytdlpLock) {
-                    if (!isInitialized && !initFailed) {
+                    if (!isInitialized) {
+                        initFailed = false
+                        initErrorMessage = null
                         try {
                             YoutubeDL.getInstance().init(appContext)
                             isInitialized = true

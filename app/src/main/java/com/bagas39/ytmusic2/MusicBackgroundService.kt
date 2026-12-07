@@ -113,12 +113,7 @@ class MusicBackgroundService : Service() {
             setMediaButtonReceiver(pendingMediaButton)
             setCallback(object : MediaSessionCompat.Callback() {
                 override fun onPlay() {
-                    val cb = controlCallback ?: return
-                    isPlaying = true
-                    acquireWakeLock()
-                    updateMediaSessionState()
-                    refreshNotification()
-                    cb.invoke(ACTION_PLAY)
+                    controlCallback?.invoke(ACTION_PLAY)
                 }
 
                 override fun onPause() {
@@ -181,13 +176,7 @@ class MusicBackgroundService : Service() {
             ACTION_PREV -> controlCallback?.invoke(ACTION_PREV)
             ACTION_NEXT -> controlCallback?.invoke(ACTION_NEXT)
             ACTION_PLAY -> {
-                val cb = controlCallback
-                if (cb != null) {
-                    isPlaying = true
-                    acquireWakeLock()
-                    updateMediaSessionState()
-                    cb.invoke(ACTION_PLAY)
-                }
+                controlCallback?.invoke(ACTION_PLAY)
             }
             ACTION_PAUSE -> {
                 isPlaying = false
@@ -196,13 +185,7 @@ class MusicBackgroundService : Service() {
                 controlCallback?.invoke(ACTION_PAUSE)
             }
             ACTION_PLAY_PAUSE -> {
-                val cb = controlCallback
-                if (cb != null) {
-                    isPlaying = !isPlaying
-                    if (isPlaying) acquireWakeLock() else releaseWakeLock()
-                    updateMediaSessionState()
-                    cb.invoke(ACTION_PLAY_PAUSE)
-                }
+                controlCallback?.invoke(ACTION_PLAY_PAUSE)
             }
             ACTION_UPDATE_SONG -> {
                 val title = intent.getStringExtra(EXTRA_TITLE)

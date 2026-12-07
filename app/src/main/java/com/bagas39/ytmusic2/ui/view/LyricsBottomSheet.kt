@@ -8,6 +8,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -441,8 +442,8 @@ private fun ManualLyricsSearchForm(
     onSubmit: (title: String, artist: String) -> Unit,
     onCancel: () -> Unit
 ) {
-    var titleQuery by remember(initialTitle, initialArtist) { mutableStateOf(initialTitle) }
-    var artistQuery by remember(initialTitle, initialArtist) { mutableStateOf(initialArtist) }
+    var titleQuery by remember { mutableStateOf(initialTitle) }
+    var artistQuery by remember { mutableStateOf(initialArtist) }
 
     val fieldColors = OutlinedTextFieldDefaults.colors(
         focusedTextColor = LyricsPalette.TextPrimary,
@@ -1017,28 +1018,59 @@ private fun LyricsPlaybackFooter(
                         fontFamily = FontFamily.Monospace
                     )
 
-                    Slider(
-                        value = shownPosMs.toFloat().coerceIn(0f, safeDuration),
-                        onValueChange = { newVal ->
-                            isDragging = true
-                            dragValueMs = newVal.coerceIn(0f, safeDuration)
-                        },
-                        onValueChangeFinished = {
-                            if (!isDragging) return@Slider
-                            val targetMs = dragValueMs.toLong().coerceIn(0L, durationMs.coerceAtLeast(0L))
-                            isDragging = false
-                            onSeekTo(targetMs)
-                        },
-                        valueRange = 0f..safeDuration,
-                        colors = SliderDefaults.colors(
-                            thumbColor = LyricsPalette.AccentTextOnDark,
-                            activeTrackColor = LyricsPalette.CrimsonPrimary,
-                            inactiveTrackColor = LyricsPalette.ControlSurface
-                        ),
+                    var isSeekFocused by remember { mutableStateOf(false) }
+                    Box(
                         modifier = Modifier
                             .weight(1f)
                             .padding(horizontal = 8.dp)
-                    )
+                            .then(
+                                if (isSeekFocused) {
+                                    Modifier.border(1.5.dp, YtmPalette.FocusRing, RoundedCornerShape(10.dp))
+                                } else {
+                                    Modifier
+                                }
+                            )
+                    ) {
+                        Slider(
+                            value = shownPosMs.toFloat().coerceIn(0f, safeDuration),
+                            onValueChange = { newVal ->
+                                isDragging = true
+                                dragValueMs = newVal.coerceIn(0f, safeDuration)
+                            },
+                            onValueChangeFinished = {
+                                if (!isDragging) return@Slider
+                                val targetMs = dragValueMs.toLong().coerceIn(0L, durationMs.coerceAtLeast(0L))
+                                isDragging = false
+                                onSeekTo(targetMs)
+                            },
+                            valueRange = 0f..safeDuration,
+                            colors = SliderDefaults.colors(
+                                thumbColor = LyricsPalette.AccentTextOnDark,
+                                activeTrackColor = LyricsPalette.CrimsonPrimary,
+                                inactiveTrackColor = LyricsPalette.ControlSurface
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .onFocusChanged { isSeekFocused = it.hasFocus }
+                                .onPreviewKeyEvent { keyEvent ->
+                                    if (keyEvent.type != KeyEventType.KeyDown) {
+                                        return@onPreviewKeyEvent false
+                                    }
+                                    val maxMs = durationMs.coerceAtLeast(0L)
+                                    when (keyEvent.key) {
+                                        Key.DirectionLeft -> {
+                                            onSeekTo((shownPosMs - 5_000L).coerceIn(0L, maxMs))
+                                            true
+                                        }
+                                        Key.DirectionRight -> {
+                                            onSeekTo((shownPosMs + 5_000L).coerceIn(0L, maxMs))
+                                            true
+                                        }
+                                        else -> false
+                                    }
+                                }
+                        )
+                    }
 
                     Text(
                         text = FormatUtils.formatDuration(durationMs),

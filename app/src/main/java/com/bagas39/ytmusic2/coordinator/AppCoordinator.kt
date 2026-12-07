@@ -262,6 +262,8 @@ class AppCoordinator(private val activity: AppCompatActivity) {
         }
 
         webManager = YtmWebManager(webView).apply {
+            isCallAudioActiveProvider = { isCallAudioActive() }
+            isExternalAudioBlockingProvider = { isExternalAudioBlocking() }
             onOpenOfflineRequested = {
                 activity.runOnUiThread {
                     if (isCoordinatorDestroyed || activity.isDestroyed) return@runOnUiThread
@@ -280,7 +282,6 @@ class AppCoordinator(private val activity: AppCompatActivity) {
                     if (!offlinePlayer.isOfflineActive) {
                         syncLyricsMetaToView()
                     }
-                    streamOptimizer.updateTrackTitle(title)
                 }
             }
             onSongStateChanged = { metadata ->
@@ -293,7 +294,6 @@ class AppCoordinator(private val activity: AppCompatActivity) {
                     currentOnlineIsPlaying = metadata.isPlaying
                     currentOnlinePositionMs = metadata.positionMs
                     currentOnlineDurationMs = metadata.durationMs
-                    streamOptimizer.updateTrackTitle(metadata.title)
 
                     if (!offlinePlayer.isOfflineActive) {
                         if (metadata.isPlaying) {
@@ -667,7 +667,10 @@ class AppCoordinator(private val activity: AppCompatActivity) {
 
     fun handlePlay() {
         if (offlinePlayer.isOfflineActive) {
-            if (!requestAudioFocus()) return
+            if (!requestAudioFocus()) {
+                syncOfflinePausedNotification()
+                return
+            }
             offlinePlayer.resume()
         } else {
             if (hasAudioFocus) abandonAudioFocus()
@@ -677,7 +680,10 @@ class AppCoordinator(private val activity: AppCompatActivity) {
 
     fun handlePlayPause() {
         if (offlinePlayer.isOfflineActive) {
-            if (!offlinePlayer.isPlaying && !requestAudioFocus()) return
+            if (!offlinePlayer.isPlaying && !requestAudioFocus()) {
+                syncOfflinePausedNotification()
+                return
+            }
             offlinePlayer.togglePlayPause()
         } else {
             if (hasAudioFocus) abandonAudioFocus()
@@ -870,6 +876,7 @@ class AppCoordinator(private val activity: AppCompatActivity) {
         val durationMs = currentDurationMs
         val requestId = ++lyricsRequestSeq
 
+        lastLoadedLyricsReady = false
         viewController.setLyricsUiState(LyricsUiState.Loading(trimmedTitle, trimmedArtist))
 
         LyricsRepository.getLyricsAsync(
@@ -886,6 +893,7 @@ class AppCoordinator(private val activity: AppCompatActivity) {
             if (result != null && result.lines.isNotEmpty()) {
                 lastLoadedLyricsKey = currentTrackKey
                 lastLoadedLyricsDurationSec = if (durationMs > 0L) durationMs / 1000L else 0L
+                lastLoadedLyricsReady = true
                 val isSaved = offlineSong != null && LyricsRepository.hasLocalLyrics(offlineSong)
                 if (offlineSong != null) {
                     viewController.setOfflineHasLocalLyrics(isSaved)
@@ -900,6 +908,7 @@ class AppCoordinator(private val activity: AppCompatActivity) {
             } else {
                 lastLoadedLyricsKey = currentTrackKey
                 lastLoadedLyricsDurationSec = if (durationMs > 0L) durationMs / 1000L else 0L
+                lastLoadedLyricsReady = false
                 viewController.setLyricsUiState(
                     LyricsUiState.NotFound(
                         title = trimmedTitle,
@@ -1224,6 +1233,67 @@ class AppCoordinator(private val activity: AppCompatActivity) {
         try {
             ContextCompat.startForegroundService(activity, serviceIntent)
         } catch (_: Exception) {}
+    }
+
+    private fun syncOfflinePausedNotification() {
+        val song = if (::offlinePlayer.isInitialized) offlinePlayer.currentSong else null
+        if (song == null || suppressSleepTimerPauseNotification) return
+        val artistText = if (offlinePlayer.playlistSize > 0 && offlinePlayer.currentIndex >= 0) {
+            "Offline (${offlinePlayer.currentIndex + 1}/${offlinePlayer.playlistSize})"
+        } else {
+            "Lagu Offline"
+        }
+        updatePlaybackNotification(
+            title = song.nameWithoutExtension,
+            artist = artistText,
+            isPlaying = false,
+            durationMs = offlinePlayer.currentDurationMs,
+            positionMs = offlinePlayer.currentPositionMs,
+            artworkSource = song.absolutePath,
+            forceUpdate = true
+        )
+    }
+
+    private fun isCallAudioActive(): Boolean {
+        return try {
+            val mode = audioManager?.mode ?: AudioManager.MODE_NORMAL
+            mode == AudioManager.MODE_RINGTONE ||
+                mode == AudioManager.MODE_IN_CALL ||
+                mode == AudioManager.MODE_IN_COMMUNICATION ||
+                (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && mode == AudioManager.MODE_CALL_SCREENING)
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun isExternalAudioBlocking(): Boolean {
+        if (isCoordinatorDestroyed) return true
+        if ((::offlinePlayer.isInitialized && offlinePlayer.isOfflineActive) || offlineStartPending) {
+            return true
+        }
+        if (isCallAudioActive()) return true
+        val am = audioManager ?: return false
+        return try {
+            if (am.isMusicActive) return true
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                am.activePlaybackConfigurations.any { cfg ->
+                    when (cfg.audioAttributes.usage) {
+                        AudioAttributes.USAGE_MEDIA,
+                        AudioAttributes.USAGE_GAME,
+                        AudioAttributes.USAGE_VOICE_COMMUNICATION,
+                        AudioAttributes.USAGE_VOICE_COMMUNICATION_SIGNALLING,
+                        AudioAttributes.USAGE_ALARM,
+                        AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE,
+                        AudioAttributes.USAGE_ASSISTANT -> true
+                        else -> false
+                    }
+                }
+            } else {
+                false
+            }
+        } catch (_: Exception) {
+            false
+        }
     }
 
     private fun syncPlaybackNotificationSpeed(speed: Float) {
@@ -1696,17 +1766,17 @@ class AppCoordinator(private val activity: AppCompatActivity) {
             adSkipObserver.onAdsSkipped = null
         }
         if (::webManager.isInitialized) {
+            webManager.isCallAudioActiveProvider = null
+            webManager.isExternalAudioBlockingProvider = null
             webManager.onOpenOfflineRequested = null
             webManager.onPageLifecycleInject = null
             webManager.onTitleDetected = null
             webManager.onSongStateChanged = null
             webManager.onPlaybackProgressChanged = null
         }
-        if (activity.isFinishing) {
-            try {
-                activity.stopService(Intent(activity, MusicBackgroundService::class.java))
-            } catch (_: Exception) {}
-        }
+        try {
+            activity.stopService(Intent(activity, MusicBackgroundService::class.java))
+        } catch (_: Exception) {}
         try {
             activity.findViewById<KeepAliveWebView>(R.id.webViewYoutubeMusic)?.let { webView ->
                 webView.onWindowFocusChange = null

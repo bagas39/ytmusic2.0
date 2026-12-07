@@ -12,7 +12,6 @@ class StreamMediaOptimizer(private val webView: WebView) {
         private set
 
     private var isWindowFocused: Boolean = true
-    private var currentTitle: String = ""
 
     fun setDataSaverEnabled(enabled: Boolean) {
         isDataSaverEnabled = enabled
@@ -38,10 +37,6 @@ class StreamMediaOptimizer(private val webView: WebView) {
             """.trimIndent(),
             null
         )
-    }
-
-    fun updateTrackTitle(title: String) {
-        currentTitle = title
     }
 
     fun injectOptimizerScript() {
@@ -305,7 +300,7 @@ class StreamMediaOptimizer(private val webView: WebView) {
                         return;
                     }
 
-                    if (existing && existing.parentElement && existing.parentElement.isConnected && existing.style.display !== 'none') {
+                    if (existing && existing.parentElement && (document.body && document.body.contains(existing.parentElement)) && existing.style.display !== 'none') {
                         if (!isAncestryVisible(existing.parentElement)) {
                             existing.style.display = 'none';
                             return;

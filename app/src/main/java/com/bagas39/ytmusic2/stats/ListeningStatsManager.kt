@@ -14,6 +14,7 @@ class ListeningStatsManager(context: Context) {
     private val legacyPrefs = appContext.getSharedPreferences(LEGACY_PREFS_NAME, Context.MODE_PRIVATE)
     private val store = ListeningStatsStore()
     private val lock = Any()
+    private val prefsWriteLock = Any()
     private val persistExecutor = Executors.newSingleThreadExecutor { runnable ->
         Thread(runnable, "ytm-stats-persist").apply { isDaemon = true }
     }
@@ -211,6 +212,12 @@ class ListeningStatsManager(context: Context) {
 
     fun shutdown(flushSync: Boolean = true) {
         if (!isShutDown.compareAndSet(false, true)) return
+        persistExecutor.shutdown()
+        try {
+            persistExecutor.awaitTermination(500, TimeUnit.MILLISECONDS)
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+        }
         val payloadToWrite: String? = synchronized(lock) {
             if (flushSync) {
                 store.flush()
@@ -227,15 +234,11 @@ class ListeningStatsManager(context: Context) {
             }
         }
         if (payloadToWrite != null) {
-            statsPrefs.edit()
-                .putString(KEY_STATS_PAYLOAD, payloadToWrite)
-                .apply()
-        }
-        persistExecutor.shutdown()
-        try {
-            persistExecutor.awaitTermination(200, TimeUnit.MILLISECONDS)
-        } catch (_: InterruptedException) {
-            Thread.currentThread().interrupt()
+            synchronized(prefsWriteLock) {
+                statsPrefs.edit()
+                    .putString(KEY_STATS_PAYLOAD, payloadToWrite)
+                    .apply()
+            }
         }
     }
 
@@ -277,9 +280,12 @@ class ListeningStatsManager(context: Context) {
             while (!isShutDown.get()) {
                 val snapshot = pendingSnapshot.getAndSet(null) ?: break
                 val payload = ListeningStatsStore.serializeSnapshot(snapshot)
-                statsPrefs.edit()
-                    .putString(KEY_STATS_PAYLOAD, payload)
-                    .apply()
+                synchronized(prefsWriteLock) {
+                    if (isShutDown.get()) return
+                    statsPrefs.edit()
+                        .putString(KEY_STATS_PAYLOAD, payload)
+                        .apply()
+                }
             }
         } finally {
             persistScheduled.set(false)

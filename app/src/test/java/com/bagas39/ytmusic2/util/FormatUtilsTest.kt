@@ -1,6 +1,7 @@
 package com.bagas39.ytmusic2.util
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.Locale
 
@@ -30,7 +31,7 @@ class FormatUtilsTest {
         val bytes = 1024L * 1024L * 5
         val formatted = FormatUtils.formatFileSizeMb(bytes)
         // Format could use comma or period depending on locale, verify MB is present
-        assert(formatted.contains("5") && formatted.endsWith("MB"))
+        assertTrue(formatted.contains("5") && formatted.endsWith("MB"))
     }
 
     @Test

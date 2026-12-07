@@ -151,10 +151,11 @@ object LyricsRepository {
     }
 
     internal fun evictMemoryCacheForTrack(rawTitle: String, rawArtist: String = "") {
-        val (cleanTitle, _) = sanitizeTitleAndArtist(rawTitle, rawArtist)
+        val (cleanTitle, cleanArtist) = sanitizeTitleAndArtist(rawTitle, rawArtist)
         val normTitle = normalizeForMatch(cleanTitle.ifBlank { rawTitle })
         if (normTitle.isEmpty()) return
-        val prefix = "$normTitle|"
+        val normArtist = normalizeForMatch(cleanArtist)
+        val prefix = "$normTitle|$normArtist|"
         synchronized(memoryCache) {
             val keysToRemove = memoryCache.keys.filter { it.startsWith(prefix) }
             keysToRemove.forEach { memoryCache.remove(it) }

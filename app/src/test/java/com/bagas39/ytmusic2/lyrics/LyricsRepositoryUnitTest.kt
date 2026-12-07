@@ -254,9 +254,11 @@ class LyricsRepositoryUnitTest {
         assertFalse(LyricsRepository.hasLocalLyricsFiles(artistCAudio, lyricsDir))
 
         val artistBKey = LyricsMatcher.buildCacheKey("Same Title", "Artist B", 180_000L)
+        val sameTitleArtistAKey = LyricsMatcher.buildCacheKey("Same Title", "Artist A", 180_000L)
         val unrelatedKey = LyricsMatcher.buildCacheKey("Other Track", "Artist A", 200_000L)
         val dummyResult = LyricsResult("Same Title", "Artist B", true, listOf(LyricLine(1000L, "Artist B line")), "")
         LyricsRepository.putCachedLyrics(artistBKey, dummyResult)
+        LyricsRepository.putCachedLyrics(sameTitleArtistAKey, dummyResult.copy(artist = "Artist A"))
         LyricsRepository.putCachedLyrics(unrelatedKey, dummyResult.copy(title = "Other Track", artist = "Artist A"))
 
         try {
@@ -268,12 +270,14 @@ class LyricsRepositoryUnitTest {
 
             val keysAfterDelete = LyricsRepository.memoryCacheKeysSnapshot()
             assertFalse(keysAfterDelete.contains(artistBKey))
+            assertTrue(keysAfterDelete.contains(sameTitleArtistAKey))
             assertTrue(keysAfterDelete.contains(unrelatedKey))
 
             LyricsRepository.putCachedLyrics(artistBKey, dummyResult)
             LyricsRepository.evictMemoryCacheForTrack("Same Title", "Artist B")
             val keysAfterExplicitEvict = LyricsRepository.memoryCacheKeysSnapshot()
             assertFalse(keysAfterExplicitEvict.contains(artistBKey))
+            assertTrue(keysAfterExplicitEvict.contains(sameTitleArtistAKey))
             assertTrue(keysAfterExplicitEvict.contains(unrelatedKey))
 
             val onlineMismatch = LyricsRepository.findLocalLrcFileInDirs(

@@ -20,6 +20,8 @@ class YtmWebManager(private val webView: KeepAliveWebView) {
     var onTitleDetected: ((String) -> Unit)? = null
     var onPageLifecycleInject: (() -> Unit)? = null
     var onOpenOfflineRequested: (() -> Unit)? = null
+    var isCallAudioActiveProvider: (() -> Boolean)? = null
+    var isExternalAudioBlockingProvider: (() -> Boolean)? = null
 
     @Volatile
     private var currentDomVideoId: String? = null
@@ -128,6 +130,24 @@ class YtmWebManager(private val webView: KeepAliveWebView) {
             fun onVideoId(videoId: String) {
                 if (videoId.isNotBlank()) {
                     currentDomVideoId = videoId.trim()
+                }
+            }
+
+            @JavascriptInterface
+            fun isCallAudioActive(): Boolean {
+                return try {
+                    isCallAudioActiveProvider?.invoke() == true
+                } catch (_: Exception) {
+                    false
+                }
+            }
+
+            @JavascriptInterface
+            fun isExternalAudioBlocking(): Boolean {
+                return try {
+                    isExternalAudioBlockingProvider?.invoke() == true
+                } catch (_: Exception) {
+                    false
                 }
             }
 
@@ -304,7 +324,7 @@ class YtmWebManager(private val webView: KeepAliveWebView) {
         return match?.groupValues?.get(1)
     }
 
-    fun getCurrentVideoId(): String? = extractVideoId(webView.url) ?: currentDomVideoId?.takeIf { it.isNotBlank() }
+    fun getCurrentVideoId(): String? = currentDomVideoId?.takeIf { it.isNotBlank() } ?: extractVideoId(webView.url)
 
     fun executeJs(script: String) {
         if (Looper.myLooper() == Looper.getMainLooper()) {
@@ -332,18 +352,6 @@ class YtmWebManager(private val webView: KeepAliveWebView) {
 
     fun resumePlayback() {
         executeJs(buildResumePlaybackScript())
-    }
-
-    fun pauseForAudioFocus() {
-        executeJs(buildPauseForAudioFocusScript())
-    }
-
-    fun resumeFromAudioFocus() {
-        executeJs(buildResumeFromAudioFocusScript())
-    }
-
-    fun clearAudioFocusPause() {
-        executeJs(buildClearAudioFocusPauseScript())
     }
 
     fun seekTo(positionMs: Long) {
@@ -683,43 +691,6 @@ class YtmWebManager(private val webView: KeepAliveWebView) {
             """.trimIndent()
         }
 
-        internal fun buildPauseForAudioFocusScript(): String {
-            return """
-                (function() {
-                    window._ytmAudioFocusPaused = true;
-                    window._ytmUserIntentPlaying = false;
-                    window._ytmTrackTransitionUntil = 0;
-                    if (window._ytmReviveTimer200) {
-                        clearTimeout(window._ytmReviveTimer200);
-                        window._ytmReviveTimer200 = null;
-                    }
-                    if (window._ytmReviveTimer600) {
-                        clearTimeout(window._ytmReviveTimer600);
-                        window._ytmReviveTimer600 = null;
-                    }
-                    if (typeof window._ytmCancelEndedFallback === 'function') {
-                        window._ytmCancelEndedFallback();
-                    }
-                    var v = document.querySelector('video');
-                    if (v && !v.paused) {
-                        try { v.pause(); } catch(e) {}
-                    }
-                })();
-            """.trimIndent()
-        }
-
-        internal fun buildResumeFromAudioFocusScript(): String {
-            return buildResumePlaybackScript()
-        }
-
-        internal fun buildClearAudioFocusPauseScript(): String {
-            return """
-                (function() {
-                    window._ytmAudioFocusPaused = false;
-                })();
-            """.trimIndent()
-        }
-
         internal fun buildSeekToScript(positionMs: Long): String {
             val safePositionMs = positionMs.coerceAtLeast(0L)
             val seconds = safePositionMs / 1000.0
@@ -876,6 +847,44 @@ class YtmWebManager(private val webView: KeepAliveWebView) {
             window._ytmTrackTransitionUntil = window._ytmTrackTransitionUntil || 0;
             window._ytmEndedSeq = window._ytmEndedSeq || 0;
             window._ytmLastYouThereTime = window._ytmLastYouThereTime || 0;
+
+            function isCallAudioBlocking() {
+                try {
+                    return !!(window.AndroidBridge &&
+                        typeof window.AndroidBridge.isCallAudioActive === 'function' &&
+                        window.AndroidBridge.isCallAudioActive());
+                } catch (e) {
+                    return false;
+                }
+            }
+
+            function isExternalAudioBlocking() {
+                try {
+                    return !!(window.AndroidBridge &&
+                        typeof window.AndroidBridge.isExternalAudioBlocking === 'function' &&
+                        window.AndroidBridge.isExternalAudioBlocking());
+                } catch (e) {
+                    return false;
+                }
+            }
+
+            function yieldToExternalAudio() {
+                window._ytmAudioFocusPaused = true;
+                window._ytmUserIntentPlaying = false;
+                window._ytmUnexpectedPauseStart = 0;
+                window._ytmTrackTransitionUntil = 0;
+                if (window._ytmReviveTimer200) {
+                    clearTimeout(window._ytmReviveTimer200);
+                    window._ytmReviveTimer200 = null;
+                }
+                if (window._ytmReviveTimer600) {
+                    clearTimeout(window._ytmReviveTimer600);
+                    window._ytmReviveTimer600 = null;
+                }
+                if (typeof window._ytmCancelEndedFallback === 'function') {
+                    window._ytmCancelEndedFallback();
+                }
+            }
 
             if (!window._ytmUserClickCaptured) {
                 window._ytmUserClickCaptured = true;
@@ -1330,6 +1339,10 @@ class YtmWebManager(private val webView: KeepAliveWebView) {
 
             function revivePlayback(reason, skipYouThereCheck) {
                 if (!window._ytmUserIntentPlaying || window._ytmAudioFocusPaused) return;
+                if (isExternalAudioBlocking()) {
+                    yieldToExternalAudio();
+                    return;
+                }
                 var v = document.querySelector('video');
                 if (v && isTrackAtEnd(v)) return;
                 if (reason !== 'you-there confirmed' && Date.now() < (window._ytmTrackTransitionUntil || 0)) return;
@@ -1377,6 +1390,10 @@ class YtmWebManager(private val webView: KeepAliveWebView) {
                 window._ytmReviveTimer200 = setTimeout(function() {
                     window._ytmReviveTimer200 = null;
                     if (!window._ytmUserIntentPlaying || window._ytmAudioFocusPaused) return;
+                    if (isExternalAudioBlocking()) {
+                        yieldToExternalAudio();
+                        return;
+                    }
                     if (reason !== 'you-there confirmed' && Date.now() < (window._ytmTrackTransitionUntil || 0)) return;
                     var v2 = document.querySelector('video');
                     if (!v2 || !v2.paused || isTrackAtEnd(v2)) return;
@@ -1402,6 +1419,10 @@ class YtmWebManager(private val webView: KeepAliveWebView) {
                 window._ytmReviveTimer600 = setTimeout(function() {
                     window._ytmReviveTimer600 = null;
                     if (!window._ytmUserIntentPlaying || window._ytmAudioFocusPaused) return;
+                    if (isExternalAudioBlocking()) {
+                        yieldToExternalAudio();
+                        return;
+                    }
                     if (reason !== 'you-there confirmed' && Date.now() < (window._ytmTrackTransitionUntil || 0)) return;
                     var v3 = document.querySelector('video');
                     if (!v3 || !v3.paused || isTrackAtEnd(v3)) return;
@@ -1489,7 +1510,8 @@ class YtmWebManager(private val webView: KeepAliveWebView) {
                     cancelPendingEndedFallback();
                 });
                 v.addEventListener('playing', function() {
-                    if (!window._ytmAudioFocusPaused) {
+                    if (!isCallAudioBlocking()) {
+                        window._ytmAudioFocusPaused = false;
                         window._ytmUserIntentPlaying = true;
                     }
                     window._ytmUnexpectedPauseStart = 0;
@@ -1515,9 +1537,16 @@ class YtmWebManager(private val webView: KeepAliveWebView) {
                     if (!window._ytmUserIntentPlaying) return;
                     if (isTrackAtEnd(v) || isAdActive() || window._ytmAdSkipping) return;
                     if (Date.now() < (window._ytmTrackTransitionUntil || 0)) return;
-                    console.log('[YTM-BYPASS] Video pause event detected while userIntentPlaying=true! Triggering watchdog...');
-                    window._ytmLastReviveTime = Date.now();
-                    revivePlayback('video.onpause', false);
+                    if (isCallAudioBlocking()) {
+                        yieldToExternalAudio();
+                        return;
+                    }
+                    if (checkYouThere()) {
+                        return;
+                    }
+                    if (!window._ytmUnexpectedPauseStart) {
+                        window._ytmUnexpectedPauseStart = Date.now();
+                    }
                 });
 
                 var events = ['loadedmetadata', 'durationchange', 'canplay', 'play', 'playing', 'timeupdate'];
@@ -1585,9 +1614,13 @@ class YtmWebManager(private val webView: KeepAliveWebView) {
                         window._ytmUnexpectedPauseStart = nowPause;
                     }
                     var pausedMs = nowPause - window._ytmUnexpectedPauseStart;
-                    if (pausedMs > 200 && (!window._ytmLastReviveTime || (nowPause - window._ytmLastReviveTime > 800))) {
-                        window._ytmLastReviveTime = nowPause;
-                        revivePlayback('watchdog (' + pausedMs + 'ms)', false);
+                    if (pausedMs >= 450) {
+                        if (isExternalAudioBlocking()) {
+                            yieldToExternalAudio();
+                        } else if (!window._ytmLastReviveTime || (nowPause - window._ytmLastReviveTime > 800)) {
+                            window._ytmLastReviveTime = nowPause;
+                            revivePlayback('watchdog (' + pausedMs + 'ms)', false);
+                        }
                     }
                 } else if ((v && !v.paused) || isTrackAtEnd(v) || inTrackTransition) {
                     window._ytmUnexpectedPauseStart = 0;
