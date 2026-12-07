@@ -93,6 +93,22 @@ import com.bagas39.ytmusic2.ui.theme.YtmTheme
 import com.bagas39.ytmusic2.util.FormatUtils
 import kotlinx.coroutines.delay
 
+internal fun Context.isAndroidTvDevice(): Boolean {
+    val uiModeManager = getSystemService(Context.UI_MODE_SERVICE) as? UiModeManager
+    val isTvUiMode = uiModeManager?.currentModeType == Configuration.UI_MODE_TYPE_TELEVISION
+    @Suppress("DEPRECATION")
+    val hasTvFeature = packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK) ||
+        packageManager.hasSystemFeature(PackageManager.FEATURE_TELEVISION)
+    val noTouchscreen = !packageManager.hasSystemFeature(PackageManager.FEATURE_TOUCHSCREEN)
+    return isTvUiMode || hasTvFeature || noTouchscreen
+}
+
+@Composable
+internal fun rememberIsAndroidTv(): Boolean {
+    val context = LocalContext.current
+    return remember(context) { context.isAndroidTvDevice() }
+}
+
 class PlayerViewController(private val rootView: View) {
 
     constructor(activity: Activity) : this(activity.findViewById<View>(android.R.id.content))
@@ -313,16 +329,7 @@ class PlayerViewController(private val rootView: View) {
     @OptIn(ExperimentalFoundationApi::class)
     @Composable
     private fun YtmModernControlDock() {
-        val context = LocalContext.current
-        val isTvMode = remember {
-            val uiModeManager = context.getSystemService(Context.UI_MODE_SERVICE) as? UiModeManager
-            val isTvUiMode = uiModeManager?.currentModeType == Configuration.UI_MODE_TYPE_TELEVISION
-            @Suppress("DEPRECATION")
-            val hasTvFeature = context.packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK) ||
-                context.packageManager.hasSystemFeature(PackageManager.FEATURE_TELEVISION)
-            val noTouchscreen = !context.packageManager.hasSystemFeature(PackageManager.FEATURE_TOUCHSCREEN)
-            isTvUiMode || hasTvFeature || noTouchscreen
-        }
+        val isTvMode = rememberIsAndroidTv()
 
         LaunchedEffect(adSkipTriggerIdState) {
             if (adSkipTriggerIdState > 0) {
@@ -620,13 +627,15 @@ class PlayerViewController(private val rootView: View) {
                                             modifier = Modifier
                                                 .weight(1f)
                                                 .padding(horizontal = 8.dp)
+                                                .height(32.dp)
                                                 .then(
-                                                    if (isSeekFocused) {
+                                                    if (isTvMode && isSeekFocused) {
                                                         Modifier.border(1.5.dp, YtmPalette.FocusRing, RoundedCornerShape(10.dp))
                                                     } else {
                                                         Modifier
                                                     }
-                                                )
+                                                ),
+                                            contentAlignment = Alignment.Center
                                         ) {
                                             Slider(
                                                 value = displayMs.toFloat().coerceIn(0f, safeMax),
@@ -648,6 +657,7 @@ class PlayerViewController(private val rootView: View) {
                                                 valueRange = 0f..safeMax,
                                                 modifier = Modifier
                                                     .fillMaxWidth()
+                                                    .height(32.dp)
                                                     .onFocusChanged { isSeekFocused = it.hasFocus }
                                                     .onPreviewKeyEvent { keyEvent ->
                                                         if (keyEvent.type != KeyEventType.KeyDown) {
@@ -1280,7 +1290,6 @@ class PlayerViewController(private val rootView: View) {
         lyricsTrackTitleState = title
         lyricsTrackArtistState = artist
         lyricsIsPlayingState = isPlaying
-        playPauseLabelState = if (isPlaying) "Jeda" else "Putar"
         lyricsPositionMsState = positionMs.coerceAtLeast(0L)
         lyricsDurationMsState = durationMs.coerceAtLeast(0L)
         ambientArtworkSourceState = artworkSource

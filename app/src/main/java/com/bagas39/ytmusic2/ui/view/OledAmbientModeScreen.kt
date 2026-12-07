@@ -396,8 +396,10 @@ fun OledAmbientModeOverlay(
                     )
 
                 if (isLandscapeLayout) {
-                    val discSize = minOf(availableHeight * 0.52f, availableWidth * 0.28f)
-                        .coerceIn(if (isShortHeight) 84.dp else 104.dp, 210.dp)
+                    val discSize = minOf(
+                        availableHeight * (if (isShortHeight) 0.52f else 0.56f),
+                        availableWidth * 0.28f
+                    ).coerceIn(if (isShortHeight) 84.dp else 104.dp, 210.dp)
                     Row(
                         modifier = contentModifier,
                         horizontalArrangement = Arrangement.spacedBy(if (isShortHeight) 16.dp else 20.dp),
@@ -502,8 +504,14 @@ fun OledAmbientModeOverlay(
                 } else {
                     val discSize = minOf(
                         maxWidth * 0.50f,
-                        maxHeight * (if (isCarMode) 0.20f else 0.25f)
-                    ).coerceIn(if (isShortHeight) 76.dp else 104.dp, 224.dp)
+                        maxHeight * (
+                            if (isShortHeight) {
+                                if (isCarMode) 0.20f else 0.25f
+                            } else {
+                                if (isCarMode) 0.21f else 0.26f
+                            }
+                        )
+                    ).coerceIn(if (isShortHeight) 76.dp else 112.dp, 224.dp)
 
                     Column(
                         modifier = contentModifier.then(
@@ -1221,6 +1229,7 @@ private fun AmbientProgressSection(
     }
     val displayPositionMs = sliderValue.toLong().coerceIn(0L, safeDurationMs)
 
+    val isTvMode = rememberIsAndroidTv()
     var isSeekFocused by remember { mutableStateOf(false) }
 
     Column(
@@ -1231,7 +1240,7 @@ private fun AmbientProgressSection(
             modifier = Modifier
                 .fillMaxWidth()
                 .then(
-                    if (isSeekFocused) {
+                    if (isTvMode && isSeekFocused) {
                         Modifier.border(1.5.dp, AmbientPalette.FocusRing, RoundedCornerShape(10.dp))
                     } else {
                         Modifier

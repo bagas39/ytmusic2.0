@@ -26,6 +26,9 @@ class YtmWebManager(private val webView: KeepAliveWebView) {
     @Volatile
     private var currentDomVideoId: String? = null
 
+    @Volatile
+    private var earlyInjectedUrl: String? = null
+
     var isDataSaverEnabled: Boolean = false
         private set
 
@@ -202,6 +205,18 @@ class YtmWebManager(private val webView: KeepAliveWebView) {
 
     private fun setupClients() {
         webView.webChromeClient = object : WebChromeClient() {
+            override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                super.onProgressChanged(view, newProgress)
+                if (newProgress >= 15) {
+                    val targetUrl = view?.url.orEmpty()
+                    if (targetUrl.startsWith("http") && earlyInjectedUrl != targetUrl) {
+                        earlyInjectedUrl = targetUrl
+                        onPageLifecycleInject?.invoke()
+                        injectBypassScript()
+                    }
+                }
+            }
+
             override fun onConsoleMessage(consoleMessage: ConsoleMessage?): Boolean {
                 val msg = consoleMessage?.message() ?: return false
                 Log.d("YTM-CONSOLE", msg)
@@ -285,6 +300,7 @@ class YtmWebManager(private val webView: KeepAliveWebView) {
 
             override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
                 super.onPageStarted(view, url, favicon)
+                earlyInjectedUrl = null
                 val targetUrl = url.orEmpty()
                 if (targetUrl.contains("play.google.com") || targetUrl.contains("google.com/store")) {
                     Log.d("YTM-BYPASS", "Redirecting from Play Store back to YouTube Music")
@@ -295,6 +311,15 @@ class YtmWebManager(private val webView: KeepAliveWebView) {
                 }
                 if (!targetUrl.startsWith("http")) return
                 currentDomVideoId = null
+                onPageLifecycleInject?.invoke()
+                injectBypassScript()
+            }
+
+            override fun onPageCommitVisible(view: WebView?, url: String?) {
+                super.onPageCommitVisible(view, url)
+                val targetUrl = url.orEmpty()
+                if (!targetUrl.startsWith("http")) return
+                earlyInjectedUrl = targetUrl
                 onPageLifecycleInject?.invoke()
                 injectBypassScript()
             }
@@ -724,7 +749,12 @@ class YtmWebManager(private val webView: KeepAliveWebView) {
                 if (!document.getElementById('ytm-miniplayer-fix-style')) {
                     var ms = document.createElement('style');
                     ms.id = 'ytm-miniplayer-fix-style';
-                    ms.textContent = 'ytmusic-mealbar-promo-renderer, ytmusic-upsell-dialog-renderer, .ytmusic-mealbar-promo-renderer, [dialog-type="MEALBAR"] { display: none !important; visibility: hidden !important; pointer-events: none !important; } ' +
+                    ms.textContent = 'ytmusic-mealbar-promo-renderer, ytm-mealbar-promo-renderer, yt-mealbar-promo-renderer, ' +
+                                    'ytmusic-upsell-dialog-renderer, ytm-upsell-dialog-renderer, ' +
+                                    'ytmusic-interstitial-promo-renderer, yt-interstitial-promo-renderer, ' +
+                                    'ytmusic-open-in-app-dialog-renderer, ytm-open-in-app-dialog-renderer, ' +
+                                    'yt-banner-promo-renderer, ytmusic-promo-banner-renderer, ytm-app-banner, ' +
+                                    '.ytmusic-mealbar-promo-renderer, [dialog-type="MEALBAR"] { display: none !important; visibility: hidden !important; pointer-events: none !important; } ' +
                                     'ytd-ad-slot-renderer, ytmusic-ad-slot-renderer { display: none !important; } ' +
                                     'ytmusic-app-layout[player-page-open] > ytmusic-player-bar, ' +
                                     'ytmusic-app-layout[player-ui-state="PLAYER_PAGE_OPEN"] > ytmusic-player-bar, ' +
@@ -1117,74 +1147,131 @@ class YtmWebManager(private val webView: KeepAliveWebView) {
             }
 
             function dismissPromos() {
-                var dismissRegex = /\b(close|dismiss|not now|no,? thanks|maybe later|later|skip|skip trial|stay on web|continue in browser|tutup|lain kali|tidak,? terima kasih|jangan sekarang|nanti|nanti saja|lewati|lewati uji coba|abaikan|tetap di web|lanjutkan di browser)\b/i;
-                var avoidRegex = /\b(open app|open in app|get the app|install|try it free|subscribe|upgrade|buka aplikasi|buka di aplikasi|dapatkan aplikasi|instal|coba gratis|langganan|beli)\b/i;
-                var upsellBtnRegex = /\b(open app|open in app|get the app|try it free|music premium|upgrade to|upgrade|uji coba gratis|coba gratis|langganan premium|dapatkan aplikasi|buka aplikasi|buka di aplikasi)\b/i;
-                var upsellCopyRegex = /\b(youtube music premium|music premium|free trial|get the app|open in app|open app|upgrade to|uji coba gratis|coba gratis|langganan premium|dapatkan aplikasi|buka di aplikasi)\b/i;
+                if (window._ytmPromoSweeping) return;
+                window._ytmPromoSweeping = true;
+                try {
+                    var dismissRegex = /\b(close|dismiss|not now|no,? thanks|no thank you|not interested|maybe later|later|skip|skip trial|stay on web|stay here|continue in browser|continue on web|web version|cancel|tutup|lain kali|lain kali saja|tidak|tidak,? terima kasih|tidak perlu|jangan sekarang|nanti|nanti saja|lewati|lewati uji coba|abaikan|tetap di web|tetap di browser|lanjut di web|lanjutkan di web|lanjut di browser|lanjutkan di browser|batal)\b/i;
+                    var avoidRegex = /\b(open app|open in app|open in youtube music|open youtube music|get the app|get youtube music|download the app|use the app|switch to the app|switch to app|listen in the app|install|try it free|subscribe|upgrade|buka aplikasi|buka di aplikasi|buka youtube music|buka di youtube music|dapatkan aplikasi|unduh aplikasi|gunakan aplikasi|coba aplikasi|beralih ke aplikasi|dengarkan di aplikasi|instal|coba gratis|langganan|beli)\b/i;
+                    var upsellBtnRegex = /\b(open app|open in app|open in youtube music|open youtube music|get the app|get youtube music|download the app|use the app|switch to the app|switch to app|try it free|music premium|upgrade to|upgrade|uji coba gratis|coba gratis|langganan premium|dapatkan aplikasi|unduh aplikasi|gunakan aplikasi|coba aplikasi|beralih ke aplikasi|buka aplikasi|buka di aplikasi|buka youtube music|buka di youtube music)\b/i;
+                    var upsellCopyRegex = /\b(youtube music premium|music premium|free trial|get the app|get youtube music|open in app|open app|open in youtube music|open youtube music|download the app|use the app|switch to the app|switch to app|listen in the app|better in the app|upgrade to|uji coba gratis|coba gratis|langganan premium|dapatkan aplikasi|unduh aplikasi|gunakan aplikasi|coba aplikasi|beralih ke aplikasi|dengarkan di aplikasi|lebih baik di aplikasi|buka aplikasi|buka di aplikasi|buka youtube music|buka di youtube music|aplikasi youtube music)\b/i;
+                    var knownPromoSelector = 'ytmusic-mealbar-promo-renderer, ytm-mealbar-promo-renderer, yt-mealbar-promo-renderer, ' +
+                        'ytmusic-upsell-dialog-renderer, ytm-upsell-dialog-renderer, ' +
+                        'ytmusic-interstitial-promo-renderer, yt-interstitial-promo-renderer, ' +
+                        'ytmusic-open-in-app-dialog-renderer, ytm-open-in-app-dialog-renderer, ' +
+                        'yt-banner-promo-renderer, ytmusic-promo-banner-renderer, ytm-app-banner, [dialog-type="MEALBAR"]';
+                    var dialogQuery = knownPromoSelector +
+                        ', tp-yt-paper-dialog, ytmusic-dialog, ytm-dialog, yt-dialog-view-model, yt-sheet-view-model, tp-yt-bottom-sheet, bottom-sheet-container, [role="dialog"], [role="alertdialog"]';
 
-                var dialogs = document.querySelectorAll('ytmusic-mealbar-promo-renderer, ytmusic-upsell-dialog-renderer, [dialog-type="MEALBAR"], tp-yt-paper-dialog, ytmusic-dialog');
-                var clickedButtons = [];
-                for (var d = 0; d < dialogs.length; d++) {
-                    var dlg = dialogs[d];
-                    if (dlg.querySelector('ytmusic-you-there-renderer')) {
-                        continue;
-                    }
-                    var tag = (dlg.tagName || '').toLowerCase();
-                    var isKnownPromo = (tag === 'ytmusic-mealbar-promo-renderer' || tag === 'ytmusic-upsell-dialog-renderer' || dlg.getAttribute('dialog-type') === 'MEALBAR');
-                    if (!isElementActive(dlg, isKnownPromo)) {
-                        continue;
-                    }
-                    var hasPromoChild = !isKnownPromo && !!dlg.querySelector('ytmusic-mealbar-promo-renderer, ytmusic-upsell-dialog-renderer, [dialog-type="MEALBAR"]');
-                    var allowCssHidden = isKnownPromo || hasPromoChild;
-                    var dlgText = (dlg.textContent || '');
-                    var hasUpsellCopy = !isKnownPromo && !hasPromoChild && upsellCopyRegex.test(dlgText);
+                    var dialogs = document.querySelectorAll(dialogQuery);
+                    var clickedButtons = [];
+                    var dismissedAny = false;
+                    for (var d = 0; d < dialogs.length; d++) {
+                        var dlg = dialogs[d];
+                        if (dlg.querySelector('ytmusic-you-there-renderer') || (dlg.closest && dlg.closest('ytmusic-you-there-renderer'))) {
+                            continue;
+                        }
+                        var tag = (dlg.tagName || '').toLowerCase();
+                        var isKnownPromo = (
+                            tag === 'ytmusic-mealbar-promo-renderer' ||
+                            tag === 'ytm-mealbar-promo-renderer' ||
+                            tag === 'yt-mealbar-promo-renderer' ||
+                            tag === 'ytmusic-upsell-dialog-renderer' ||
+                            tag === 'ytm-upsell-dialog-renderer' ||
+                            tag === 'ytmusic-interstitial-promo-renderer' ||
+                            tag === 'yt-interstitial-promo-renderer' ||
+                            tag === 'ytmusic-open-in-app-dialog-renderer' ||
+                            tag === 'ytm-open-in-app-dialog-renderer' ||
+                            tag === 'yt-banner-promo-renderer' ||
+                            tag === 'ytmusic-promo-banner-renderer' ||
+                            tag === 'ytm-app-banner' ||
+                            dlg.getAttribute('dialog-type') === 'MEALBAR'
+                        );
+                        if (!isElementActive(dlg, isKnownPromo)) {
+                            continue;
+                        }
+                        var hasPromoChild = !isKnownPromo && !!dlg.querySelector(knownPromoSelector);
+                        var allowCssHidden = isKnownPromo || hasPromoChild;
+                        var dlgText = (dlg.textContent || '');
+                        var hasUpsellCopy = !isKnownPromo && !hasPromoChild && upsellCopyRegex.test(dlgText);
 
-                    var innerBtns = dlg.querySelectorAll('button, tp-yt-paper-button, tp-yt-paper-icon-button, yt-icon-button');
-                    var rendererBtns = dlg.querySelectorAll('yt-button-renderer');
-                    var btns = [];
-                    var bIdx;
-                    for (bIdx = 0; bIdx < innerBtns.length; bIdx++) btns.push(innerBtns[bIdx]);
-                    for (bIdx = 0; bIdx < rendererBtns.length; bIdx++) btns.push(rendererBtns[bIdx]);
+                        var innerBtns = dlg.querySelectorAll('button, a, [role="button"], tp-yt-paper-button, tp-yt-paper-icon-button, yt-icon-button, yt-button-view-model, button-view-model');
+                        var rendererBtns = dlg.querySelectorAll('yt-button-renderer');
+                        var btns = [];
+                        var bIdx;
+                        for (bIdx = 0; bIdx < innerBtns.length; bIdx++) btns.push(innerBtns[bIdx]);
+                        for (bIdx = 0; bIdx < rendererBtns.length; bIdx++) btns.push(rendererBtns[bIdx]);
 
-                    var hasUpsellBtn = false;
-                    if (!isKnownPromo && !hasPromoChild && !hasUpsellCopy) {
-                        for (var u = 0; u < btns.length; u++) {
-                            if (!isElementActive(btns[u], false)) continue;
-                            var uLabel = ((btns[u].getAttribute('aria-label') || '') + ' ' + (btns[u].textContent || '')).trim();
-                            if (upsellBtnRegex.test(uLabel)) {
-                                hasUpsellBtn = true;
+                        var hasUpsellBtn = false;
+                        if (!isKnownPromo && !hasPromoChild && !hasUpsellCopy) {
+                            for (var u = 0; u < btns.length; u++) {
+                                if (!isElementActive(btns[u], false)) continue;
+                                var uLabel = ((btns[u].getAttribute('aria-label') || '') + ' ' + (btns[u].getAttribute('title') || '') + ' ' + (btns[u].textContent || '')).trim();
+                                if (upsellBtnRegex.test(uLabel)) {
+                                    hasUpsellBtn = true;
+                                    break;
+                                }
+                            }
+                        }
+                        if (!isKnownPromo && !hasPromoChild && !hasUpsellCopy && !hasUpsellBtn) {
+                            continue;
+                        }
+                        var clickedDismiss = false;
+                        for (var i = 0; i < btns.length; i++) {
+                            var btn = btns[i];
+                            if (!isElementActive(btn, allowCssHidden)) continue;
+                            var label = ((btn.getAttribute('aria-label') || '') + ' ' + (btn.getAttribute('title') || '') + ' ' + (btn.textContent || '')).trim();
+                            if (avoidRegex.test(label)) continue;
+                            if (dismissRegex.test(label)) {
+                                if (clickedButtons.indexOf(btn) !== -1) {
+                                    clickedDismiss = true;
+                                    break;
+                                }
+                                try {
+                                    clickedButtons.push(btn);
+                                    btn.click();
+                                    clickedDismiss = true;
+                                    console.log('[YTM-BYPASS] promo DISMISSED: ' + label);
+                                } catch (e) {}
                                 break;
                             }
                         }
-                    }
-                    if (!isKnownPromo && !hasPromoChild && !hasUpsellCopy && !hasUpsellBtn) {
-                        continue;
-                    }
-                    var clickedDismiss = false;
-                    for (var i = 0; i < btns.length; i++) {
-                        var btn = btns[i];
-                        if (!isElementActive(btn, allowCssHidden)) continue;
-                        var label = ((btn.getAttribute('aria-label') || '') + ' ' + (btn.textContent || '')).trim();
-                        if (avoidRegex.test(label)) continue;
-                        if (dismissRegex.test(label)) {
-                            if (clickedButtons.indexOf(btn) !== -1) {
-                                clickedDismiss = true;
-                                break;
-                            }
+                        var parentDlg = dlg.closest ? dlg.closest('tp-yt-paper-dialog, ytmusic-dialog, ytm-dialog') : null;
+                        if (typeof dlg.close === 'function') {
+                            try { dlg.close(); } catch (e) {}
+                        }
+                        if (parentDlg && parentDlg !== dlg && !parentDlg.querySelector('ytmusic-you-there-renderer') && typeof parentDlg.close === 'function') {
+                            try { parentDlg.close(); } catch (e) {}
+                        }
+                        if (!clickedDismiss) {
                             try {
-                                clickedButtons.push(btn);
-                                btn.click();
-                                clickedDismiss = true;
-                                console.log('[YTM-BYPASS] promo DISMISSED: ' + label);
+                                dlg.style.display = 'none';
+                                dlg.setAttribute('aria-hidden', 'true');
                             } catch (e) {}
-                            break;
+                        }
+                        dismissedAny = true;
+                    }
+                    if (dismissedAny) {
+                        var openDialogs = document.querySelectorAll('tp-yt-paper-dialog, ytmusic-dialog, ytm-dialog, [role="dialog"], [role="alertdialog"]');
+                        var hasOtherOpenDialog = false;
+                        for (var od = 0; od < openDialogs.length; od++) {
+                            var openDlg = openDialogs[od];
+                            if (isElementActive(openDlg, false) && !openDlg.querySelector(knownPromoSelector)) {
+                                hasOtherOpenDialog = true;
+                                break;
+                            }
+                        }
+                        if (!hasOtherOpenDialog) {
+                            var backdrops = document.querySelectorAll('tp-yt-iron-overlay-backdrop');
+                            for (var bk = 0; bk < backdrops.length; bk++) {
+                                try {
+                                    backdrops[bk].removeAttribute('opened');
+                                    backdrops[bk].style.display = 'none';
+                                } catch (e) {}
+                            }
                         }
                     }
-                    if (!clickedDismiss && typeof dlg.close === 'function') {
-                        try {
-                            dlg.close();
-                        } catch (e) {}
-                    }
+                } finally {
+                    window._ytmPromoSweeping = false;
                 }
             }
 
@@ -1574,12 +1661,14 @@ class YtmWebManager(private val webView: KeepAliveWebView) {
 
             setupVideoHooks(document.querySelector('video'));
             injectPrevButton();
+            dismissPromos();
 
             if (!window._ytmAdObserver) {
-                var obsTarget = document.body || document.documentElement;
+                var obsTarget = document.documentElement || document.body;
                 if (obsTarget) {
                     try {
                         var adObs = new MutationObserver(function() {
+                            dismissPromos();
                             if (window._ytmAdObsTimer) return;
                             window._ytmAdObsTimer = setTimeout(function() {
                                 window._ytmAdObsTimer = null;
@@ -1593,7 +1682,7 @@ class YtmWebManager(private val webView: KeepAliveWebView) {
                             childList: true,
                             subtree: true,
                             attributes: true,
-                            attributeFilter: ['class', 'dialog', 'open']
+                            attributeFilter: ['class', 'dialog', 'open', 'opened', 'style', 'aria-hidden', 'hidden']
                         });
                         window._ytmAdObserver = adObs;
                     } catch (e) {}

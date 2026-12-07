@@ -459,6 +459,7 @@ private fun BassAndNormalizerCard(
                     )
                 }
 
+                val isTvMode = rememberIsAndroidTv()
                 var isBassFocused by remember { mutableStateOf(false) }
                 var lastDispatchedBass by remember(state.clampedBassBoost) {
                     mutableIntStateOf(state.clampedBassBoost)
@@ -467,7 +468,7 @@ private fun BassAndNormalizerCard(
                     modifier = Modifier
                         .fillMaxWidth()
                         .then(
-                            if (isBassFocused) {
+                            if (isTvMode && isBassFocused) {
                                 Modifier.border(1.5.dp, YtmPalette.FocusRing, RoundedCornerShape(10.dp))
                             } else {
                                 Modifier
@@ -592,6 +593,7 @@ private fun EqualizerCard(
     onEqualizerBandChanged: (bandIndex: Int, gainDb: Float) -> Unit
 ) {
     val bandLabels = listOf("60 Hz", "230 Hz", "910 Hz", "3.6 kHz", "14 kHz")
+    val isTvMode = rememberIsAndroidTv()
     val gains = state.effectiveBandGainsDb
     val hasActiveEq = state.equalizerPreset != EqualizerPreset.FLAT &&
         gains.any { abs(it) > 0.05f }
@@ -715,7 +717,7 @@ private fun EqualizerCard(
                             modifier = Modifier
                                 .weight(1f)
                                 .then(
-                                    if (isBandFocused) {
+                                    if (isTvMode && isBandFocused) {
                                         Modifier.border(1.5.dp, YtmPalette.FocusRing, RoundedCornerShape(10.dp))
                                     } else {
                                         Modifier
@@ -726,8 +728,8 @@ private fun EqualizerCard(
                             Box(
                                 modifier = Modifier
                                     .width(2.dp)
-                                    .height(28.dp)
-                                    .background(YtmPalette.TextMutedOnControl)
+                                    .height(10.dp)
+                                    .background(YtmPalette.ControlBorder)
                             )
                             Slider(
                                 value = gainDb,

@@ -1049,13 +1049,14 @@ private fun LyricsPlaybackFooter(
                         fontFamily = FontFamily.Monospace
                     )
 
+                    val isTvMode = rememberIsAndroidTv()
                     var isSeekFocused by remember { mutableStateOf(false) }
                     Box(
                         modifier = Modifier
                             .weight(1f)
                             .padding(horizontal = 8.dp)
                             .then(
-                                if (isSeekFocused) {
+                                if (isTvMode && isSeekFocused) {
                                     Modifier.border(1.5.dp, YtmPalette.FocusRing, RoundedCornerShape(10.dp))
                                 } else {
                                     Modifier
