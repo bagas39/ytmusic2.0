@@ -406,4 +406,32 @@ class LyricsRepositoryUnitTest {
         assertTrue(LyricsMatcher.artistsMatch("iu feat suga", "iu"))
         assertTrue(LyricsMatcher.artistsMatch("the lantis", "lantis"))
     }
+
+    @Test
+    fun selectParsedLyricsFallsBackToPlainWhenSyncedIsEmptyOrUnparseable() {
+        val plainOnly = LyricsRepository.selectParsedLyrics(
+            synced = "",
+            plain = "Line one\nLine two"
+        )
+        assertTrue(plainOnly != null)
+        assertFalse(plainOnly!!.first)
+        assertEquals(2, plainOnly.second.size)
+        assertEquals("Line one\nLine two", plainOnly.third)
+
+        val unparseableSynced = LyricsRepository.selectParsedLyrics(
+            synced = "[ti:Test]\n[ar:Artist]",
+            plain = "Fallback line"
+        )
+        assertTrue(unparseableSynced != null)
+        assertFalse(unparseableSynced!!.first)
+        assertEquals("Fallback line", unparseableSynced.third)
+
+        val validSynced = LyricsRepository.selectParsedLyrics(
+            synced = "[00:05.00]Synced line",
+            plain = "Plain line"
+        )
+        assertTrue(validSynced != null)
+        assertTrue(validSynced!!.first)
+        assertEquals("[00:05.00]Synced line", validSynced.third)
+    }
 }

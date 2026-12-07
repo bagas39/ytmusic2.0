@@ -102,7 +102,7 @@ class YtmWebManagerScriptTest {
         )
 
         assertTrue(script.contains("window._ytmAudioFocusPaused"))
-        assertTrue(script.contains("function revivePlayback(reason, skipYouThereCheck)"))
+        assertTrue(script.contains("function revivePlayback(reason, skipYouThereCheck, skipExternalMediaCheck)"))
         assertTrue(script.contains("if (!skipYouThereCheck && checkYouThere())"))
         assertTrue(script.contains("revivePlayback('you-there confirmed', true)"))
         assertTrue(script.contains("window._ytmFastSkipRaf"))
@@ -111,7 +111,8 @@ class YtmWebManagerScriptTest {
         assertTrue(script.contains("function isCallAudioBlocking()"))
         assertTrue(script.contains("function isExternalAudioBlocking()"))
         assertTrue(script.contains("function yieldToExternalAudio()"))
-        assertTrue(script.contains("pausedMs >= 450"))
+        assertTrue(script.contains("pausedMs >= 700"))
+        assertTrue(script.contains("var useCallOnlyCheck = (reason === 'you-there confirmed') || !!skipExternalMediaCheck;"))
         assertFalse(
             "ytm-miniplayer-fix-style must not re-hide #ytm-visualizer-overlay",
             script.contains("ytmusic-app-layout:not([player-page-open]) #ytm-visualizer-overlay")
@@ -164,5 +165,23 @@ class YtmWebManagerScriptTest {
         assertFalse("Offline error HTML must not use CSS inset:", html.contains("inset:"))
         assertTrue(html.contains("margin: 5px;"))
         assertTrue(html.contains("Detail: net::&lt;ERR&gt;"))
+    }
+
+    @Test
+    fun audioFxScriptSuspendsContextOnPauseAndUsesEs5SyntaxOnly() {
+        val script = com.bagas39.ytmusic2.audiofx.AudioFxManager.buildWebAudioFxScript(
+            com.bagas39.ytmusic2.audiofx.AudioFxState(volumeNormalizerEnabled = true)
+        )
+        assertTrue(script.trimStart().startsWith("(function()"))
+        assertTrue(script.trimEnd().endsWith("})();"))
+        assertFalse("AudioFx script must not use async function", script.contains("async function"))
+        assertFalse("AudioFx script must not use arrow functions", script.contains("=>"))
+        assertFalse(
+            "AudioFx script must not use let/const/async/await",
+            Regex("\\b(let|const|async|await)\\b").containsMatchIn(script)
+        )
+        assertTrue(script.contains("ctx.suspend()"))
+        assertTrue(script.contains("scheduleCtxSuspend(v)"))
+        assertTrue(script.contains("cancelCtxSuspend()"))
     }
 }

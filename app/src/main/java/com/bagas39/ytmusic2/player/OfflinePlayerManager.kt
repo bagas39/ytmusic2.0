@@ -18,13 +18,14 @@ class OfflinePlayerManager {
     var onPlayerStopped: (() -> Unit)? = null
     var onError: ((message: String) -> Unit)? = null
     var onModesChanged: ((isShuffle: Boolean, repeatMode: RepeatMode) -> Unit)? = null
+    var canStartPlayback: (() -> Boolean)? = null
 
-    private var mediaPlayer: MediaPlayer? = null
+    @Volatile private var mediaPlayer: MediaPlayer? = null
     private var isPrepared: Boolean = false
     private var pendingPauseBeforePrepared: Boolean = false
     private var originalPlaylist: List<File> = emptyList()
     private var playlist: List<File> = emptyList()
-    var currentIndex: Int = -1
+    @Volatile var currentIndex: Int = -1
         private set
     private var isUserTrackingSeekBar: Boolean = false
 
@@ -201,7 +202,8 @@ class OfflinePlayerManager {
                     isPrepared = true
                     val duration = mp.duration
                     onMediaPlayerPrepared?.invoke(mp)
-                    if (pendingPauseBeforePrepared) {
+                    val shouldStayPaused = pendingPauseBeforePrepared || (canStartPlayback?.invoke() == false)
+                    if (shouldStayPaused) {
                         pendingPauseBeforePrepared = false
                         onTrackPrepared?.invoke(file, currentIndex, playlist.size, duration)
                         onPlaybackStateChanged?.invoke(false)
@@ -248,6 +250,11 @@ class OfflinePlayerManager {
             RepeatMode.ONE -> {
                 val mp = mediaPlayer
                 if (isPrepared && mp != null) {
+                    if (canStartPlayback?.invoke() == false) {
+                        stopSeekUpdater()
+                        onPlaybackStateChanged?.invoke(false)
+                        return
+                    }
                     try {
                         mp.seekTo(0)
                         onProgressTick?.invoke(0, mp.duration)

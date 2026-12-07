@@ -154,6 +154,7 @@ fun KaraokeLyricsBottomSheet(
     var isRendered by remember { mutableStateOf(visible) }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var isManualSearchOpen by remember { mutableStateOf(false) }
+    var manualSearchSessionId by remember { mutableIntStateOf(0) }
     val headerFocusRequester = remember { FocusRequester() }
 
     LaunchedEffect(visible) {
@@ -241,7 +242,14 @@ fun KaraokeLyricsBottomSheet(
                     trackArtist = trackArtist,
                     isManualSearchOpen = isManualSearchOpen,
                     initialFocusRequester = headerFocusRequester,
-                    onToggleManualSearch = { isManualSearchOpen = !isManualSearchOpen },
+                    onToggleManualSearch = {
+                        if (!isManualSearchOpen) {
+                            manualSearchSessionId++
+                            isManualSearchOpen = true
+                        } else {
+                            isManualSearchOpen = false
+                        }
+                    },
                     onDismiss = onDismiss
                 )
 
@@ -251,6 +259,7 @@ fun KaraokeLyricsBottomSheet(
                     exit = shrinkVertically() + fadeOut()
                 ) {
                     ManualLyricsSearchForm(
+                        sessionId = manualSearchSessionId,
                         initialTitle = trackTitle,
                         initialArtist = trackArtist,
                         onSubmit = { queryTitle, queryArtist ->
@@ -271,7 +280,10 @@ fun KaraokeLyricsBottomSheet(
                     when (uiState) {
                         is LyricsUiState.Idle -> {
                             LyricsEmptyState(
-                                onOpenManualSearch = { isManualSearchOpen = true },
+                                onOpenManualSearch = {
+                                    manualSearchSessionId++
+                                    isManualSearchOpen = true
+                                },
                                 onDismiss = onDismiss
                             )
                         }
@@ -286,7 +298,10 @@ fun KaraokeLyricsBottomSheet(
                                 title = uiState.title,
                                 reason = uiState.reason,
                                 onRetry = onRetry,
-                                onOpenManualSearch = { isManualSearchOpen = true }
+                                onOpenManualSearch = {
+                                    manualSearchSessionId++
+                                    isManualSearchOpen = true
+                                }
                             )
                         }
                         is LyricsUiState.Ready -> {
@@ -437,13 +452,22 @@ private fun StatusTag(text: String, isAccent: Boolean) {
 
 @Composable
 private fun ManualLyricsSearchForm(
+    sessionId: Int,
     initialTitle: String,
     initialArtist: String,
     onSubmit: (title: String, artist: String) -> Unit,
     onCancel: () -> Unit
 ) {
-    var titleQuery by remember { mutableStateOf(initialTitle) }
-    var artistQuery by remember { mutableStateOf(initialArtist) }
+    var titleQuery by remember(sessionId) { mutableStateOf(initialTitle) }
+    var artistQuery by remember(sessionId) { mutableStateOf(initialArtist) }
+    var hasUserEdited by remember(sessionId) { mutableStateOf(false) }
+
+    LaunchedEffect(initialTitle, initialArtist, sessionId) {
+        if (!hasUserEdited) {
+            titleQuery = initialTitle
+            artistQuery = initialArtist
+        }
+    }
 
     val fieldColors = OutlinedTextFieldDefaults.colors(
         focusedTextColor = LyricsPalette.TextPrimary,
@@ -464,12 +488,16 @@ private fun ManualLyricsSearchForm(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             OutlinedTextField(
                 value = titleQuery,
-                onValueChange = { titleQuery = it },
+                onValueChange = {
+                    hasUserEdited = true
+                    titleQuery = it
+                },
                 label = { Text("Judul lagu") },
                 singleLine = true,
                 colors = fieldColors,
@@ -479,7 +507,10 @@ private fun ManualLyricsSearchForm(
 
             OutlinedTextField(
                 value = artistQuery,
-                onValueChange = { artistQuery = it },
+                onValueChange = {
+                    hasUserEdited = true
+                    artistQuery = it
+                },
                 label = { Text("Artis (opsional)") },
                 singleLine = true,
                 colors = fieldColors,

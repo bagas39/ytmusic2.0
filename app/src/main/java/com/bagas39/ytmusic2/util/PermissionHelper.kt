@@ -8,6 +8,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.os.Environment
 import android.os.PowerManager
 import android.provider.Settings
 import androidx.core.app.ActivityCompat
@@ -34,6 +35,45 @@ object PermissionHelper {
             arrayOf(Manifest.permission.WRITE_EXTERNAL_STORAGE),
             STORAGE_PERMISSION_REQUEST
         )
+    }
+
+    fun hasAllFilesAccess(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return true
+        return try {
+            Environment.isExternalStorageManager()
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    fun canRequestAllFilesAccess(context: Context): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return false
+        val pm = context.packageManager
+        val appIntent = Intent(
+            Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+            Uri.parse("package:${context.packageName}")
+        )
+        if (appIntent.resolveActivity(pm) != null) return true
+        return Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION).resolveActivity(pm) != null
+    }
+
+    fun requestAllFilesAccess(activity: Activity): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return false
+        return try {
+            val appIntent = Intent(
+                Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                Uri.parse("package:${activity.packageName}")
+            )
+            activity.startActivity(appIntent)
+            true
+        } catch (_: Exception) {
+            try {
+                activity.startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
+                true
+            } catch (_: Exception) {
+                false
+            }
+        }
     }
 
     fun hasNotificationPermission(context: Context): Boolean {

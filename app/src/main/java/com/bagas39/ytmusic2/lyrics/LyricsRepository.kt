@@ -476,10 +476,10 @@ object LyricsRepository {
             pickBestJsonCandidate(arr, cleanTitle, cleanArtist, durationMs) { song ->
                 val songId = song.optLong("id", -1L)
                 if (songId <= 0L) return@pickBestJsonCandidate null
-                val trackName = song.optString("name", "").trim()
+                val trackName = song.optNonNullString("name").trim()
                 val artistName = song.optJSONArray("artists")
                     ?.optJSONObject(0)
-                    ?.optString("name", "")
+                    ?.optNonNullString("name")
                     ?.trim()
                     .orEmpty()
                 Triple(trackName, artistName, song.optDouble("duration", -1.0) / 1000.0)
@@ -499,10 +499,10 @@ object LyricsRepository {
 
         val (bestSong, metaScore) = bestMatch
         val bestSongId = bestSong.optLong("id", -1L)
-        val bestTrackName = bestSong.optString("name", "").trim().ifBlank { cleanTitle }
+        val bestTrackName = bestSong.optNonNullString("name").trim().ifBlank { cleanTitle }
         val bestArtistName = bestSong.optJSONArray("artists")
             ?.optJSONObject(0)
-            ?.optString("name", "")
+            ?.optNonNullString("name")
             ?.trim()
             .orEmpty()
             .ifBlank { cleanArtist }
@@ -514,8 +514,8 @@ object LyricsRepository {
 
         return try {
             val json = JSONObject(lyricBody)
-            val standardLrc = json.optJSONObject("lrc")?.optString("lyric", "")?.trim().orEmpty()
-            val karaokeLrc = json.optJSONObject("klyric")?.optString("lyric", "")?.trim().orEmpty()
+            val standardLrc = json.optJSONObject("lrc")?.optNonNullString("lyric")?.trim().orEmpty()
+            val karaokeLrc = json.optJSONObject("klyric")?.optNonNullString("lyric")?.trim().orEmpty()
             val usableKaraokeLrc = karaokeLrc.takeIf { it.isNotEmpty() && !isNeteaseWordTimingMarkup(it) }.orEmpty()
             val rawLrc = standardLrc.ifEmpty { usableKaraokeLrc }
             if (rawLrc.isEmpty()) return null
@@ -556,19 +556,19 @@ object LyricsRepository {
         if (candidates == null || candidates.length() == 0) return null
 
         val bestMatch = pickBestJsonCandidate(candidates, cleanTitle, cleanArtist, durationMs) { item ->
-            val id = item.optString("id", "").trim()
-            val accessKey = item.optString("accesskey", "").trim()
+            val id = item.optNonNullString("id").trim()
+            val accessKey = item.optNonNullString("accesskey").trim()
             if (id.isEmpty() || accessKey.isEmpty()) return@pickBestJsonCandidate null
-            val trackName = item.optString("song", "").trim()
-            val artistName = item.optString("singer", "").trim()
+            val trackName = item.optNonNullString("song").trim()
+            val artistName = item.optNonNullString("singer").trim()
             Triple(trackName, artistName, item.optDouble("duration", -1.0) / 1000.0)
         } ?: return null
 
         val (bestCandidate, metaScore) = bestMatch
-        val bestId = bestCandidate.optString("id", "").trim()
-        val bestAccessKey = bestCandidate.optString("accesskey", "").trim()
-        val bestTrackName = bestCandidate.optString("song", "").trim().ifBlank { cleanTitle }
-        val bestArtistName = bestCandidate.optString("singer", "").trim().ifBlank { cleanArtist }
+        val bestId = bestCandidate.optNonNullString("id").trim()
+        val bestAccessKey = bestCandidate.optNonNullString("accesskey").trim()
+        val bestTrackName = bestCandidate.optNonNullString("song").trim().ifBlank { cleanTitle }
+        val bestArtistName = bestCandidate.optNonNullString("singer").trim().ifBlank { cleanArtist }
 
         val downloadUrl = "$KUGOU_DOWNLOAD_URL?ver=1&client=pc" +
             "&id=${URLEncoder.encode(bestId, "UTF-8")}" +
@@ -577,7 +577,7 @@ object LyricsRepository {
         val downloadBody = requestUrlText(downloadUrl) ?: return null
 
         return try {
-            val base64Content = JSONObject(downloadBody).optString("content", "").trim()
+            val base64Content = JSONObject(downloadBody).optNonNullString("content").trim()
             if (base64Content.isEmpty()) return null
             val decodedBytes = Base64.decode(base64Content, Base64.DEFAULT)
             val rawLrc = String(decodedBytes, Charsets.UTF_8).trim()
@@ -610,7 +610,7 @@ object LyricsRepository {
         val body = requestUrlText("$LYRICS_OVH_BASE_URL/$encodedArtist/$encodedTitle") ?: return null
 
         return try {
-            val rawLyrics = JSONObject(body).optString("lyrics", "")
+            val rawLyrics = JSONObject(body).optNonNullString("lyrics")
             val cleaned = OVH_HEADER_REGEX.replace(rawLyrics, "")
                 .replace("\r\n", "\n")
                 .trim()
@@ -662,12 +662,12 @@ object LyricsRepository {
 
         for (i in 0 until array.length()) {
             val item = array.optJSONObject(i) ?: continue
-            val synced = item.optString("syncedLyrics", "").trim()
-            val plain = item.optString("plainLyrics", "").trim()
+            val synced = item.optNonNullString("syncedLyrics").trim()
+            val plain = item.optNonNullString("plainLyrics").trim()
             if (synced.isEmpty() && plain.isEmpty()) continue
 
-            val trackName = item.optString("trackName", "").trim()
-            val artistName = item.optString("artistName", "").trim()
+            val trackName = item.optNonNullString("trackName").trim()
+            val artistName = item.optNonNullString("artistName").trim()
             val durationSec = item.optDouble("duration", -1.0)
             val normTrack = normalizeForMatch(trackName)
             val normArtist = normalizeForMatch(artistName)
@@ -688,26 +688,21 @@ object LyricsRepository {
                 continue
             }
 
-            val isSynced = synced.isNotEmpty()
-            val baseScore = (if (isSynced) 100 else 0) + metaScore
-
-            if (bestCandidate == null || baseScore >= bestCandidate.score) {
-                val lines = if (isSynced) LrcParser.parse(synced) else LrcParser.parsePlain(plain)
-                if (lines.isNotEmpty()) {
-                    val finalScore = baseScore + if (isSynced) LyricsMatcher.scoreSyncedLineCadence(lines) else 0
-                    if (bestCandidate == null || finalScore > bestCandidate.score) {
-                        bestCandidate = ScoredLyricsCandidate(
-                            score = finalScore,
-                            result = LyricsResult(
-                                title = trackName.ifBlank { targetTitle },
-                                artist = artistName.ifBlank { targetArtist },
-                                isSynced = isSynced,
-                                lines = lines,
-                                rawLrc = if (isSynced) synced else plain
-                            )
-                        )
-                    }
-                }
+            val parsedSelection = selectParsedLyrics(synced, plain) ?: continue
+            val (effectiveIsSynced, lines, rawLrc) = parsedSelection
+            val baseScore = (if (effectiveIsSynced) 100 else 0) + metaScore
+            val finalScore = baseScore + if (effectiveIsSynced) LyricsMatcher.scoreSyncedLineCadence(lines) else 0
+            if (bestCandidate == null || finalScore > bestCandidate.score) {
+                bestCandidate = ScoredLyricsCandidate(
+                    score = finalScore,
+                    result = LyricsResult(
+                        title = trackName.ifBlank { targetTitle },
+                        artist = artistName.ifBlank { targetArtist },
+                        isSynced = effectiveIsSynced,
+                        lines = lines,
+                        rawLrc = rawLrc
+                    )
+                )
             }
         }
 
@@ -792,6 +787,29 @@ object LyricsRepository {
                 lines = plainLines,
                 rawLrc = raw
             )
+        }
+        return null
+    }
+
+    private fun JSONObject.optNonNullString(key: String): String {
+        // Android's JSONObject.optString converts explicit JSON null values to literal "null".
+        return if (isNull(key)) "" else optString(key, "")
+    }
+
+    internal fun selectParsedLyrics(synced: String, plain: String): Triple<Boolean, List<LyricLine>, String>? {
+        val trimmedSynced = synced.trim()
+        val trimmedPlain = plain.trim()
+        if (trimmedSynced.isNotEmpty()) {
+            val syncedLines = LrcParser.parse(trimmedSynced)
+            if (syncedLines.isNotEmpty()) {
+                return Triple(true, syncedLines, trimmedSynced)
+            }
+        }
+        if (trimmedPlain.isNotEmpty()) {
+            val plainLines = LrcParser.parsePlain(trimmedPlain)
+            if (plainLines.isNotEmpty()) {
+                return Triple(false, plainLines, trimmedPlain)
+            }
         }
         return null
     }

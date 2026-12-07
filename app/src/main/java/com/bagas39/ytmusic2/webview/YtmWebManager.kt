@@ -20,8 +20,8 @@ class YtmWebManager(private val webView: KeepAliveWebView) {
     var onTitleDetected: ((String) -> Unit)? = null
     var onPageLifecycleInject: (() -> Unit)? = null
     var onOpenOfflineRequested: (() -> Unit)? = null
-    var isCallAudioActiveProvider: (() -> Boolean)? = null
-    var isExternalAudioBlockingProvider: (() -> Boolean)? = null
+    @Volatile var isCallAudioActiveProvider: (() -> Boolean)? = null
+    @Volatile var isExternalAudioBlockingProvider: (() -> Boolean)? = null
 
     @Volatile
     private var currentDomVideoId: String? = null
@@ -1337,9 +1337,11 @@ class YtmWebManager(private val webView: KeepAliveWebView) {
                 return false;
             }
 
-            function revivePlayback(reason, skipYouThereCheck) {
+            function revivePlayback(reason, skipYouThereCheck, skipExternalMediaCheck) {
                 if (!window._ytmUserIntentPlaying || window._ytmAudioFocusPaused) return;
-                if (isExternalAudioBlocking()) {
+                var useCallOnlyCheck = (reason === 'you-there confirmed') || !!skipExternalMediaCheck;
+                var blocked = useCallOnlyCheck ? isCallAudioBlocking() : isExternalAudioBlocking();
+                if (blocked) {
                     yieldToExternalAudio();
                     return;
                 }
@@ -1390,7 +1392,8 @@ class YtmWebManager(private val webView: KeepAliveWebView) {
                 window._ytmReviveTimer200 = setTimeout(function() {
                     window._ytmReviveTimer200 = null;
                     if (!window._ytmUserIntentPlaying || window._ytmAudioFocusPaused) return;
-                    if (isExternalAudioBlocking()) {
+                    var blocked200 = useCallOnlyCheck ? isCallAudioBlocking() : isExternalAudioBlocking();
+                    if (blocked200) {
                         yieldToExternalAudio();
                         return;
                     }
@@ -1419,7 +1422,8 @@ class YtmWebManager(private val webView: KeepAliveWebView) {
                 window._ytmReviveTimer600 = setTimeout(function() {
                     window._ytmReviveTimer600 = null;
                     if (!window._ytmUserIntentPlaying || window._ytmAudioFocusPaused) return;
-                    if (isExternalAudioBlocking()) {
+                    var blocked600 = useCallOnlyCheck ? isCallAudioBlocking() : isExternalAudioBlocking();
+                    if (blocked600) {
                         yieldToExternalAudio();
                         return;
                     }
@@ -1614,12 +1618,28 @@ class YtmWebManager(private val webView: KeepAliveWebView) {
                         window._ytmUnexpectedPauseStart = nowPause;
                     }
                     var pausedMs = nowPause - window._ytmUnexpectedPauseStart;
-                    if (pausedMs >= 450) {
-                        if (isExternalAudioBlocking()) {
+                    var ctxStillRunning = !!(window._ytmAudioCtx && window._ytmAudioCtx.state === 'running');
+                    if (pausedMs >= 200 && ctxStillRunning && typeof window._ytmAudioCtx.suspend === 'function') {
+                        try {
+                            var sp = window._ytmAudioCtx.suspend();
+                            if (sp && typeof sp.catch === 'function') sp.catch(function() {});
+                        } catch (e) {}
+                        ctxStillRunning = !!(window._ytmAudioCtx && window._ytmAudioCtx.state === 'running');
+                    }
+                    if (pausedMs >= 700) {
+                        if (isCallAudioBlocking()) {
                             yieldToExternalAudio();
-                        } else if (!window._ytmLastReviveTime || (nowPause - window._ytmLastReviveTime > 800)) {
-                            window._ytmLastReviveTime = nowPause;
-                            revivePlayback('watchdog (' + pausedMs + 'ms)', false);
+                        } else if (ctxStillRunning && pausedMs < 1100) {
+                            // Wait briefly for AudioContext.suspend() to settle before querying external media state.
+                        } else {
+                            var skipExtMedia = ctxStillRunning;
+                            var blockedByExternal = skipExtMedia ? isCallAudioBlocking() : isExternalAudioBlocking();
+                            if (blockedByExternal) {
+                                yieldToExternalAudio();
+                            } else if (!window._ytmLastReviveTime || (nowPause - window._ytmLastReviveTime > 800)) {
+                                window._ytmLastReviveTime = nowPause;
+                                revivePlayback('watchdog (' + pausedMs + 'ms)', false, skipExtMedia);
+                            }
                         }
                     }
                 } else if ((v && !v.paused) || isTrackAtEnd(v) || inTrackTransition) {

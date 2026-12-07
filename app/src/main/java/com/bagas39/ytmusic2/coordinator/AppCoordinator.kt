@@ -9,6 +9,7 @@ import android.media.AudioManager
 import android.media.MediaPlayer
 import android.os.Build
 import android.os.CountDownTimer
+import android.os.PowerManager
 import android.os.SystemClock
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
@@ -39,6 +40,7 @@ import com.bagas39.ytmusic2.util.PermissionHelper
 import com.bagas39.ytmusic2.webview.YtmWebManager
 import java.io.File
 import java.lang.ref.WeakReference
+import java.util.Locale
 
 class AppCoordinator(private val activity: AppCompatActivity) {
 
@@ -63,19 +65,25 @@ class AppCoordinator(private val activity: AppCompatActivity) {
     private var lastLoadedLyricsKey: String = ""
     private var lastLoadedLyricsDurationSec: Long = 0L
     private var lastLoadedLyricsReady: Boolean = false
+    private var lastLoadedLyricsIsManual: Boolean = false
     private var lyricsRequestSeq: Long = 0L
     private var selectedWrappedWindow: StatsTimeWindow = StatsTimeWindow.LAST_7_DAYS
     private var isSmartDownloadDialogShowing: Boolean = false
     private var pendingSmartDownloadCandidate: AutoDownloadCandidate? = null
     private val inFlightSmartDownloadCheckKeys = mutableSetOf<String>()
-    private var isActivityVisible: Boolean = false
-    private var isCoordinatorDestroyed: Boolean = false
+    @Volatile private var isActivityVisible: Boolean = false
+    @Volatile private var isCoordinatorDestroyed: Boolean = false
     private var offlineSwitchGraceUntilMs: Long = 0L
-    private var offlineStartPending: Boolean = false
+    @Volatile private var offlineStartPending: Boolean = false
     private var suppressSleepTimerPauseNotification: Boolean = false
+    private var pendingAllFilesAccessReturn: Boolean = false
+    private var reopenOfflineDialogAfterAllFilesAccess: Boolean = false
 
     private val audioManager: AudioManager? by lazy {
         activity.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+    }
+    private val powerManager: PowerManager? by lazy {
+        activity.getSystemService(Context.POWER_SERVICE) as? PowerManager
     }
     private var audioFocusRequest: Any? = null
     private var hasAudioFocus: Boolean = false
@@ -164,7 +172,6 @@ class AppCoordinator(private val activity: AppCompatActivity) {
         } else {
             PermissionHelper.checkAndRequestNotificationPermission(activity)
         }
-        startBackgroundMusicService()
 
         viewController = PlayerViewController(activity)
         dialogManager = AppDialogManager(activity)
@@ -189,6 +196,7 @@ class AppCoordinator(private val activity: AppCompatActivity) {
         val savedQualityName = initialPrefs.getString("audio_quality", AudioQuality.AUTO.name)
         val savedQuality = AudioQuality.fromName(savedQualityName)
         viewController.setAudioQuality(savedQuality)
+        viewController.setShowAllFilesAccessOption(shouldOfferAllFilesAccess())
 
         initModules(savedDataSaver, savedQuality)
         webManager.setDataSaverEnabled(savedDataSaver)
@@ -202,6 +210,7 @@ class AppCoordinator(private val activity: AppCompatActivity) {
         }
 
         setupViewControllerEvents()
+        startBackgroundMusicService()
         webManager.loadHome()
     }
 
@@ -262,7 +271,7 @@ class AppCoordinator(private val activity: AppCompatActivity) {
         }
 
         webManager = YtmWebManager(webView).apply {
-            isCallAudioActiveProvider = { isCallAudioActive() }
+            isCallAudioActiveProvider = { isCallOrOfflineBlocking() }
             isExternalAudioBlockingProvider = { isExternalAudioBlocking() }
             onOpenOfflineRequested = {
                 activity.runOnUiThread {
@@ -313,10 +322,15 @@ class AppCoordinator(private val activity: AppCompatActivity) {
                             videoId = webManager.getCurrentVideoId()
                         )
                         syncLyricsMetaToView()
+                        if (trackChanged) {
+                            lastLoadedLyricsIsManual = false
+                        }
                         val shouldRefreshLyrics = (viewController.isLyricsSheetVisible || viewController.isAmbientModeVisible) &&
-                            (trackChanged || (metadata.durationMs > 0L && lastLoadedLyricsDurationSec == 0L))
+                            (trackChanged || (metadata.durationMs > 0L && lastLoadedLyricsDurationSec == 0L && !lastLoadedLyricsIsManual))
                         if (shouldRefreshLyrics) {
                             loadLyricsForCurrentTrack(forceRefresh = false)
+                        } else if (trackChanged) {
+                            ++lyricsRequestSeq
                         }
                         onPlaybackProgress?.invoke(metadata.positionMs, metadata.durationMs)
                         if (!suppressSleepTimerPauseNotification) {
@@ -369,7 +383,7 @@ class AppCoordinator(private val activity: AppCompatActivity) {
                         viewController.updateLyricsPlaybackProgress(posMs, durMs)
                         onPlaybackProgress?.invoke(posMs, durMs)
                         if (durMs > 0L && (viewController.isLyricsSheetVisible || viewController.isAmbientModeVisible) &&
-                            currentOnlineTitle.isNotBlank() && lastLoadedLyricsDurationSec == 0L
+                            currentOnlineTitle.isNotBlank() && lastLoadedLyricsDurationSec == 0L && !lastLoadedLyricsIsManual
                         ) {
                             loadLyricsForCurrentTrack(forceRefresh = false)
                         }
@@ -379,6 +393,7 @@ class AppCoordinator(private val activity: AppCompatActivity) {
         }
 
         offlinePlayer = OfflinePlayerManager().apply {
+            canStartPlayback = { hasAudioFocus || requestAudioFocus() }
             onMediaPlayerPrepared = { mp ->
                 activeOfflineMediaPlayerRef = WeakReference(mp)
                 if (isAudioFocusDucked) {
@@ -394,12 +409,13 @@ class AppCoordinator(private val activity: AppCompatActivity) {
             }
             onTrackPrepared = { file, index, total, durationMs ->
                 offlineStartPending = false
-                val actuallyPlaying = offlinePlayer.isPlaying
+                val actuallyPlaying = offlinePlayer.isPlaying && (hasAudioFocus || requestAudioFocus())
+                if (offlinePlayer.isPlaying && !actuallyPlaying) {
+                    offlinePlayer.pause()
+                    syncOfflinePausedNotification()
+                }
                 if (actuallyPlaying) {
                     suppressSleepTimerPauseNotification = false
-                    if (!hasAudioFocus) {
-                        requestAudioFocus()
-                    }
                     listeningStats.onOfflineTrackPrepared(file.nameWithoutExtension, durationMs.toLong())
                 } else {
                     listeningStats.updateOfflineTrackTitle(file.nameWithoutExtension)
@@ -422,13 +438,15 @@ class AppCoordinator(private val activity: AppCompatActivity) {
                     )
                 }
             }
-            onPlaybackStateChanged = { isPlaying ->
+            onPlaybackStateChanged = stateChanged@{ isPlaying ->
                 if (isPlaying) {
                     offlineStartPending = false
-                    suppressSleepTimerPauseNotification = false
-                    if (!hasAudioFocus) {
-                        requestAudioFocus()
+                    if (!hasAudioFocus && !requestAudioFocus()) {
+                        offlinePlayer.pause()
+                        syncOfflinePausedNotification()
+                        return@stateChanged
                     }
+                    suppressSleepTimerPauseNotification = false
                     audioFxManager.syncOfflinePlaybackParams()
                 }
                 listeningStats.onOfflinePlaybackStateChanged(
@@ -504,6 +522,7 @@ class AppCoordinator(private val activity: AppCompatActivity) {
                         lastLoadedLyricsKey = ""
                         lastLoadedLyricsDurationSec = 0L
                         lastLoadedLyricsReady = false
+                        lastLoadedLyricsIsManual = false
                         loadLyricsForCurrentTrack(forceRefresh = false)
                     }
                     val title = currentOnlineTitle.ifBlank { "YouTube Music" }
@@ -592,6 +611,9 @@ class AppCoordinator(private val activity: AppCompatActivity) {
             }
         }
         viewController.onOfflineClicked = { showOfflineFiles() }
+        viewController.onRequestAllFilesAccessClicked = {
+            launchAllFilesAccessSettings(reopenOfflineOnReturn = false)
+        }
         viewController.onSleepTimerClicked = { showSleepTimerOptions() }
         viewController.onOfflineCloseClicked = { offlinePlayer.stop() }
         viewController.onDataSaverToggled = { isEnabled ->
@@ -804,17 +826,22 @@ class AppCoordinator(private val activity: AppCompatActivity) {
             lastLoadedLyricsKey = ""
             lastLoadedLyricsDurationSec = 0L
             lastLoadedLyricsReady = false
+            lastLoadedLyricsIsManual = false
             viewController.setLyricsUiState(LyricsUiState.Idle)
             return
         }
 
         val trackKey = "$isOffline|${offlineSong?.absolutePath.orEmpty()}|$rawTitle|$rawArtist"
         val isSameTrack = trackKey == lastLoadedLyricsKey
-        val needsDurationUpgrade = !isOffline && isSameTrack && lastLoadedLyricsDurationSec == 0L && durationSec > 0L
+        val needsDurationUpgrade = !isOffline && isSameTrack && !lastLoadedLyricsIsManual &&
+            lastLoadedLyricsDurationSec == 0L && durationSec > 0L
         if (!forceRefresh && isSameTrack && !needsDurationUpgrade) {
             return
         }
 
+        if (forceRefresh || !isSameTrack) {
+            lastLoadedLyricsIsManual = false
+        }
         val hadReadyLyrics = !forceRefresh && isSameTrack && lastLoadedLyricsReady
         val (cleanTitle, cleanArtist) = LyricsRepository.sanitizeTitleAndArtist(rawTitle, rawArtist)
         val displayTitle = cleanTitle.ifBlank { rawTitle }
@@ -873,10 +900,16 @@ class AppCoordinator(private val activity: AppCompatActivity) {
 
         val offlineSong = if (offlinePlayer.isOfflineActive) offlinePlayer.currentSong else null
         val isOffline = offlineSong != null
+        val capturedTrackTitle = if (isOffline) offlineSong!!.nameWithoutExtension else currentOnlineTitle
+        val capturedTrackArtist = if (isOffline) "" else currentOnlineArtist
+        val capturedTrackKey = "$isOffline|${offlineSong?.absolutePath.orEmpty()}|$capturedTrackTitle|$capturedTrackArtist"
         val durationMs = currentDurationMs
         val requestId = ++lyricsRequestSeq
 
+        lastLoadedLyricsKey = capturedTrackKey
+        lastLoadedLyricsDurationSec = if (durationMs > 0L) durationMs / 1000L else 0L
         lastLoadedLyricsReady = false
+        lastLoadedLyricsIsManual = true
         viewController.setLyricsUiState(LyricsUiState.Loading(trimmedTitle, trimmedArtist))
 
         LyricsRepository.getLyricsAsync(
@@ -887,13 +920,20 @@ class AppCoordinator(private val activity: AppCompatActivity) {
             ignoreLocalCache = true
         ) { result ->
             if (requestId != lyricsRequestSeq || isCoordinatorDestroyed || activity.isDestroyed) return@getLyricsAsync
-            val trackTitle = if (isOffline) offlineSong!!.nameWithoutExtension else currentOnlineTitle
-            val trackArtist = if (isOffline) "" else currentOnlineArtist
-            val currentTrackKey = "$isOffline|${offlineSong?.absolutePath.orEmpty()}|$trackTitle|$trackArtist"
+            val liveOfflineSong = if (offlinePlayer.isOfflineActive) offlinePlayer.currentSong else null
+            val liveIsOffline = liveOfflineSong != null
+            val liveTrackTitle = if (liveIsOffline) liveOfflineSong!!.nameWithoutExtension else currentOnlineTitle
+            val liveTrackArtist = if (liveIsOffline) "" else currentOnlineArtist
+            val liveTrackKey = "$liveIsOffline|${liveOfflineSong?.absolutePath.orEmpty()}|$liveTrackTitle|$liveTrackArtist"
+            if (liveTrackKey != capturedTrackKey) return@getLyricsAsync
+
+            val resolvedDurationMs = if (currentDurationMs > 0L) currentDurationMs else durationMs
+            val resolvedDurationSec = if (resolvedDurationMs > 0L) resolvedDurationMs / 1000L else 0L
             if (result != null && result.lines.isNotEmpty()) {
-                lastLoadedLyricsKey = currentTrackKey
-                lastLoadedLyricsDurationSec = if (durationMs > 0L) durationMs / 1000L else 0L
+                lastLoadedLyricsKey = capturedTrackKey
+                lastLoadedLyricsDurationSec = resolvedDurationSec
                 lastLoadedLyricsReady = true
+                lastLoadedLyricsIsManual = true
                 val isSaved = offlineSong != null && LyricsRepository.hasLocalLyrics(offlineSong)
                 if (offlineSong != null) {
                     viewController.setOfflineHasLocalLyrics(isSaved)
@@ -906,9 +946,10 @@ class AppCoordinator(private val activity: AppCompatActivity) {
                     )
                 )
             } else {
-                lastLoadedLyricsKey = currentTrackKey
-                lastLoadedLyricsDurationSec = if (durationMs > 0L) durationMs / 1000L else 0L
+                lastLoadedLyricsKey = capturedTrackKey
+                lastLoadedLyricsDurationSec = resolvedDurationSec
                 lastLoadedLyricsReady = false
+                lastLoadedLyricsIsManual = true
                 viewController.setLyricsUiState(
                     LyricsUiState.NotFound(
                         title = trimmedTitle,
@@ -1008,10 +1049,21 @@ class AppCoordinator(private val activity: AppCompatActivity) {
             },
             onError = { _, error ->
                 if (!activity.isFinishing && !activity.isDestroyed && !isCoordinatorDestroyed) {
-                    Toast.makeText(activity, error, Toast.LENGTH_LONG).show()
+                    showDownloadError(error)
                 }
             }
         )
+    }
+
+    private fun showDownloadError(error: String) {
+        if (isPermissionDeniedError(error) && shouldOfferAllFilesAccess()) {
+            dialogManager.showAllFilesAccessPromptDialog(
+                reason = "File lama dengan nama yang sama di folder Download/YTMusic2 dimiliki instalasi sebelumnya. Aktifkan Akses Semua File untuk menimpanya.",
+                onOpenSettings = { launchAllFilesAccessSettings(reopenOfflineOnReturn = false) }
+            )
+        } else {
+            Toast.makeText(activity, error, Toast.LENGTH_LONG).show()
+        }
     }
 
     fun showOfflineFiles() {
@@ -1036,6 +1088,11 @@ class AppCoordinator(private val activity: AppCompatActivity) {
             },
             onOpenFolder = {
                 FileUtils.openDownloadFolder(activity)
+            },
+            onRequestAllFilesAccess = if (shouldOfferAllFilesAccess()) {
+                { launchAllFilesAccessSettings(reopenOfflineOnReturn = true) }
+            } else {
+                null
             }
         )
     }
@@ -1088,6 +1145,7 @@ class AppCoordinator(private val activity: AppCompatActivity) {
                                     viewController.setOfflineHasLocalLyrics(true)
                                     lastLoadedLyricsKey = ""
                                     lastLoadedLyricsDurationSec = 0L
+                                    lastLoadedLyricsIsManual = false
                                     if (viewController.isLyricsSheetVisible || viewController.isAmbientModeVisible) {
                                         loadLyricsForCurrentTrack(forceRefresh = false)
                                     }
@@ -1111,6 +1169,7 @@ class AppCoordinator(private val activity: AppCompatActivity) {
                         viewController.setOfflineHasLocalLyrics(false)
                         lastLoadedLyricsKey = ""
                         lastLoadedLyricsDurationSec = 0L
+                        lastLoadedLyricsIsManual = false
                         val (cleanTitle, cleanArtist) = LyricsRepository.sanitizeTitleAndArtist(
                             file.nameWithoutExtension,
                             ""
@@ -1143,6 +1202,11 @@ class AppCoordinator(private val activity: AppCompatActivity) {
                 LyricsRepository.deleteLocalLyrics(file)
                 Toast.makeText(activity, "Lagu & file pendamping dihapus", Toast.LENGTH_SHORT).show()
                 showOfflineFiles()
+            } else if (shouldOfferAllFilesAccess()) {
+                dialogManager.showAllFilesAccessPromptDialog(
+                    reason = "File '${file.name}' tidak dapat dihapus karena berasal dari instalasi sebelumnya atau aplikasi lain. Aktifkan Akses Semua File untuk mengelolanya.",
+                    onOpenSettings = { launchAllFilesAccessSettings(reopenOfflineOnReturn = true) }
+                )
             } else {
                 Toast.makeText(activity, "Gagal menghapus file", Toast.LENGTH_SHORT).show()
             }
@@ -1174,6 +1238,11 @@ class AppCoordinator(private val activity: AppCompatActivity) {
                 "Berhasil menghapus $deletedCount lagu beserta atributnya",
                 Toast.LENGTH_SHORT
             ).show()
+        } else if (shouldOfferAllFilesAccess()) {
+            dialogManager.showAllFilesAccessPromptDialog(
+                reason = "Sebagian file lama tidak dapat dihapus tanpa izin Akses Semua File pada Android 11+. Aktifkan izin di Pengaturan lalu coba lagi.",
+                onOpenSettings = { launchAllFilesAccessSettings(reopenOfflineOnReturn = true) }
+            )
         } else {
             Toast.makeText(activity, "Gagal menghapus file terpilih", Toast.LENGTH_SHORT).show()
         }
@@ -1266,27 +1335,52 @@ class AppCoordinator(private val activity: AppCompatActivity) {
         }
     }
 
-    private fun isExternalAudioBlocking(): Boolean {
+    private fun isCallOrOfflineBlocking(): Boolean {
         if (isCoordinatorDestroyed) return true
         if ((::offlinePlayer.isInitialized && offlinePlayer.isOfflineActive) || offlineStartPending) {
             return true
         }
-        if (isCallAudioActive()) return true
+        return isCallAudioActive()
+    }
+
+    private fun isExternalAudioBlocking(): Boolean {
+        if (isCallOrOfflineBlocking()) return true
         val am = audioManager ?: return false
         return try {
-            if (am.isMusicActive) return true
+            val activeConfigs = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                am.activePlaybackConfigurations
+            } else {
+                emptyList()
+            }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                am.activePlaybackConfigurations.any { cfg ->
+                val nonMediaBlocking = activeConfigs.any { cfg ->
                     when (cfg.audioAttributes.usage) {
-                        AudioAttributes.USAGE_MEDIA,
                         AudioAttributes.USAGE_GAME,
                         AudioAttributes.USAGE_VOICE_COMMUNICATION,
                         AudioAttributes.USAGE_VOICE_COMMUNICATION_SIGNALLING,
+                        AudioAttributes.USAGE_NOTIFICATION_RINGTONE,
                         AudioAttributes.USAGE_ALARM,
                         AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE,
                         AudioAttributes.USAGE_ASSISTANT -> true
                         else -> false
                     }
+                }
+                if (nonMediaBlocking) return true
+            }
+            // Only probe global media activity when backgrounded with screen on; when foregrounded
+            // or screen-off, global USAGE_MEDIA / isMusicActive reflects our own WebView mixer.
+            val isScreenInteractive = try {
+                powerManager?.isInteractive ?: true
+            } catch (_: Exception) {
+                true
+            }
+            if (isActivityVisible || !isScreenInteractive) {
+                return false
+            }
+            if (am.isMusicActive) return true
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                activeConfigs.any { cfg ->
+                    cfg.audioAttributes.usage == AudioAttributes.USAGE_MEDIA
                 }
             } else {
                 false
@@ -1588,7 +1682,7 @@ class AppCoordinator(private val activity: AppCompatActivity) {
             },
             onError = { _, error ->
                 if (!isAutomatic && !activity.isFinishing && !activity.isDestroyed && !isCoordinatorDestroyed) {
-                    Toast.makeText(activity, error, Toast.LENGTH_LONG).show()
+                    showDownloadError(error)
                 }
             }
         )
@@ -1685,10 +1779,50 @@ class AppCoordinator(private val activity: AppCompatActivity) {
         isActivityVisible = true
         if (::viewController.isInitialized) {
             viewController.updateSleepTimerButton(sleepTimerRemainingMs)
+            viewController.setShowAllFilesAccessOption(shouldOfferAllFilesAccess())
         }
         if (::streamOptimizer.isInitialized) {
             streamOptimizer.setWindowFocused(activity.hasWindowFocus())
         }
+        if (pendingAllFilesAccessReturn) {
+            pendingAllFilesAccessReturn = false
+            val shouldReopenOffline = reopenOfflineDialogAfterAllFilesAccess
+            reopenOfflineDialogAfterAllFilesAccess = false
+            if (PermissionHelper.hasAllFilesAccess()) {
+                if (::offlinePlayer.isInitialized && !isCoordinatorDestroyed) {
+                    offlinePlayer.setPlaylist(FileUtils.getOfflineAudioFiles())
+                }
+                kotlin.concurrent.thread(name = "ytm-cover-cleanup-post-perm") {
+                    try {
+                        FileUtils.moveStrayThumbnailsToCoversDir()
+                    } catch (_: Exception) {}
+                }
+                Toast.makeText(activity, "Akses semua file aktif — daftar lagu offline diperbarui.", Toast.LENGTH_SHORT).show()
+                if (shouldReopenOffline) {
+                    showOfflineFiles()
+                }
+            }
+        }
+    }
+
+    private fun shouldOfferAllFilesAccess(): Boolean =
+        !PermissionHelper.hasAllFilesAccess() && PermissionHelper.canRequestAllFilesAccess(activity)
+
+    private fun launchAllFilesAccessSettings(reopenOfflineOnReturn: Boolean) {
+        val opened = PermissionHelper.requestAllFilesAccess(activity)
+        if (opened) {
+            pendingAllFilesAccessReturn = true
+            reopenOfflineDialogAfterAllFilesAccess = reopenOfflineOnReturn
+        } else {
+            Toast.makeText(activity, "Pengaturan Akses Semua File tidak tersedia di perangkat ini", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun isPermissionDeniedError(error: String): Boolean {
+        val lower = error.lowercase(Locale.US)
+        return lower.contains("permission denied") ||
+            lower.contains("eacces") ||
+            lower.contains("operation not permitted")
     }
 
     fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -1760,6 +1894,7 @@ class AppCoordinator(private val activity: AppCompatActivity) {
             audioFxManager.release()
         }
         if (::offlinePlayer.isInitialized) {
+            offlinePlayer.canStartPlayback = null
             offlinePlayer.release()
         }
         if (::adSkipObserver.isInitialized) {

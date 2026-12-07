@@ -119,6 +119,7 @@ class PlayerViewController(private val rootView: View) {
     private var adSkipTotalSecondsState by mutableIntStateOf(0)
     private var adSkipTriggerIdState by mutableIntStateOf(0)
     private var controlMenuSheetVisibleState by mutableStateOf(false)
+    private var showAllFilesAccessOptionState by mutableStateOf(false)
     private var shieldStatsSheetVisibleState by mutableStateOf(false)
     private var dataSaverEnabledState by mutableStateOf(false)
     private var audioQualityState by mutableStateOf(AudioQuality.AUTO)
@@ -170,6 +171,7 @@ class PlayerViewController(private val rootView: View) {
     var onSmartAutoDownloadModeSelected: ((SmartAutoDownloadMode) -> Unit)? = null
     var onClearListeningHistoryClicked: (() -> Unit)? = null
     var onAmbientModeClicked: (() -> Unit)? = null
+    var onRequestAllFilesAccessClicked: (() -> Unit)? = null
 
     val isOfflinePlayerVisible: Boolean
         get() = offlineVisibleState
@@ -209,6 +211,7 @@ class PlayerViewController(private val rootView: View) {
                     wrappedSummary = wrappedSummaryState,
                     sleepTimerRemainingMs = sleepTimerRemainingMsState,
                     audioQuality = audioQualityState,
+                    showAllFilesAccessOption = showAllFilesAccessOptionState,
                     onDismiss = { controlMenuSheetVisibleState = false },
                     onOpenAmbientMode = { onAmbientModeClicked?.invoke() },
                     onOpenAudioFx = { onAudioFxClicked?.invoke() },
@@ -217,7 +220,8 @@ class PlayerViewController(private val rootView: View) {
                     onAudioQualitySelected = { quality ->
                         audioQualityState = quality
                         onAudioQualityChanged?.invoke(quality)
-                    }
+                    },
+                    onRequestAllFilesAccess = { onRequestAllFilesAccessClicked?.invoke() }
                 )
                 YtmShieldStatsSheet(
                     visible = shieldStatsSheetVisibleState,
@@ -644,7 +648,6 @@ class PlayerViewController(private val rootView: View) {
                                                 valueRange = 0f..safeMax,
                                                 modifier = Modifier
                                                     .fillMaxWidth()
-                                                    .height(32.dp)
                                                     .onFocusChanged { isSeekFocused = it.hasFocus }
                                                     .onPreviewKeyEvent { keyEvent ->
                                                         if (keyEvent.type != KeyEventType.KeyDown) {
@@ -1141,6 +1144,10 @@ class PlayerViewController(private val rootView: View) {
 
     fun setAudioQuality(quality: AudioQuality) {
         audioQualityState = quality
+    }
+
+    fun setShowAllFilesAccessOption(show: Boolean) {
+        showAllFilesAccessOptionState = show
     }
 
     fun showLyricsSheet() {

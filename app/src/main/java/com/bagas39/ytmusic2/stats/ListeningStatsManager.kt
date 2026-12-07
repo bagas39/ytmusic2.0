@@ -5,9 +5,15 @@ import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 
 class ListeningStatsManager(context: Context) {
+
+    private data class VersionedSnapshot(
+        val version: Long,
+        val snapshot: ListeningStatsStore.PersistSnapshot
+    )
 
     private val appContext = context.applicationContext
     private val statsPrefs = appContext.getSharedPreferences(STATS_PREFS_NAME, Context.MODE_PRIVATE)
@@ -18,7 +24,9 @@ class ListeningStatsManager(context: Context) {
     private val persistExecutor = Executors.newSingleThreadExecutor { runnable ->
         Thread(runnable, "ytm-stats-persist").apply { isDaemon = true }
     }
-    private val pendingSnapshot = AtomicReference<ListeningStatsStore.PersistSnapshot?>(null)
+    private val latestVersion = AtomicLong(0L)
+    private val persistedVersion = AtomicLong(0L)
+    private val pendingSnapshot = AtomicReference<VersionedSnapshot?>(null)
     private val persistScheduled = AtomicBoolean(false)
     private val isShutDown = AtomicBoolean(false)
 
@@ -218,26 +226,36 @@ class ListeningStatsManager(context: Context) {
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
         }
-        val payloadToWrite: String? = synchronized(lock) {
+        val shutdownWrite: Pair<String, AdStatsSnapshot>? = synchronized(lock) {
             if (flushSync) {
                 store.flush()
-                val fresh = if (store.isDirty) {
-                    store.captureSnapshot().also { store.markPersisted() }
+                val hasUnpersistedSnapshot = persistedVersion.get() < latestVersion.get() ||
+                    pendingSnapshot.get() != null
+                val needsWrite = store.isDirty || hasUnpersistedSnapshot
+                pendingSnapshot.set(null)
+                if (needsWrite) {
+                    val snapshot = store.captureSnapshot()
+                    store.markPersisted()
+                    ListeningStatsStore.serializeSnapshot(snapshot) to store.getAdStatsSnapshot()
                 } else {
                     null
                 }
-                val pending = pendingSnapshot.getAndSet(null)
-                (fresh ?: pending)?.let { ListeningStatsStore.serializeSnapshot(it) }
             } else {
                 pendingSnapshot.set(null)
                 null
             }
         }
-        if (payloadToWrite != null) {
+        if (shutdownWrite != null) {
+            val (payloadToWrite, adSnapshot) = shutdownWrite
             synchronized(prefsWriteLock) {
                 statsPrefs.edit()
                     .putString(KEY_STATS_PAYLOAD, payloadToWrite)
                     .apply()
+                legacyPrefs.edit()
+                    .putInt(KEY_LEGACY_ADS_SKIPPED, adSnapshot.totalAdsSkipped)
+                    .putInt(KEY_LEGACY_AD_SECONDS, adSnapshot.totalAdSecondsSaved)
+                    .apply()
+                persistedVersion.set(latestVersion.get())
             }
         }
     }
@@ -260,7 +278,8 @@ class ListeningStatsManager(context: Context) {
         if (!store.isDirty || isShutDown.get()) return
         val snapshot = store.captureSnapshot()
         store.markPersisted()
-        pendingSnapshot.set(snapshot)
+        val version = latestVersion.incrementAndGet()
+        pendingSnapshot.set(VersionedSnapshot(version, snapshot))
         if (persistScheduled.compareAndSet(false, true)) {
             enqueuePersistTask {
                 drainPendingSnapshots()
@@ -278,13 +297,14 @@ class ListeningStatsManager(context: Context) {
     private fun drainPendingSnapshots() {
         try {
             while (!isShutDown.get()) {
-                val snapshot = pendingSnapshot.getAndSet(null) ?: break
-                val payload = ListeningStatsStore.serializeSnapshot(snapshot)
+                val item = pendingSnapshot.getAndSet(null) ?: break
+                val payload = ListeningStatsStore.serializeSnapshot(item.snapshot)
                 synchronized(prefsWriteLock) {
                     if (isShutDown.get()) return
                     statsPrefs.edit()
                         .putString(KEY_STATS_PAYLOAD, payload)
                         .apply()
+                    persistedVersion.set(item.version)
                 }
             }
         } finally {

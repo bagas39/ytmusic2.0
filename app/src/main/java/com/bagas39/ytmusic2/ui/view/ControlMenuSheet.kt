@@ -76,12 +76,14 @@ fun ControlMenuSheet(
     wrappedSummary: ListeningStatsSummary,
     sleepTimerRemainingMs: Long,
     audioQuality: AudioQuality,
+    showAllFilesAccessOption: Boolean = false,
     onDismiss: () -> Unit,
     onOpenAmbientMode: () -> Unit,
     onOpenAudioFx: () -> Unit,
     onOpenWrapped: () -> Unit,
     onOpenSleepTimer: () -> Unit,
-    onAudioQualitySelected: (AudioQuality) -> Unit
+    onAudioQualitySelected: (AudioQuality) -> Unit,
+    onRequestAllFilesAccess: () -> Unit = {}
 ) {
     var isRendered by remember { mutableStateOf(visible) }
     var pendingAction by remember { mutableStateOf<(() -> Unit)?>(null) }
@@ -403,6 +405,20 @@ fun ControlMenuSheet(
                                 }
                             }
                         }
+                    }
+
+                    if (showAllFilesAccessOption) {
+                        MenuActionTile(
+                            title = "Akses Semua File (Android 11+)",
+                            subtitle = "Tampilkan & kelola lagu, lirik, dan sampul lama dari instalasi sebelumnya",
+                            isHighlighted = false,
+                            contentDescriptionText = "Aktifkan izin Akses Semua File Android 11 ke atas",
+                            onClick = {
+                                if (!visible) return@MenuActionTile
+                                pendingAction = onRequestAllFilesAccess
+                                onDismiss()
+                            }
+                        )
                     }
                 }
             }

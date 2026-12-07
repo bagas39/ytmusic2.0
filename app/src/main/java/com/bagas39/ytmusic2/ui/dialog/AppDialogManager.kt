@@ -131,20 +131,46 @@ class AppDialogManager(private val context: Context) {
         showSafely(builder, onDismiss = onDismissed)
     }
 
+    fun showAllFilesAccessPromptDialog(
+        reason: String,
+        onOpenSettings: () -> Unit
+    ) {
+        val builder = AlertDialog.Builder(context)
+            .setTitle("Izin Akses Semua File Diperlukan")
+            .setMessage(reason)
+            .setPositiveButton("Buka Pengaturan") { _, _ -> onOpenSettings() }
+            .setNegativeButton("Nanti", null)
+        showSafely(builder)
+    }
+
     fun showOfflineFilesDialog(
         files: List<File>,
         storagePath: String,
         hasLyricsPredicate: (File) -> Boolean = { false },
         onSelectFileIndex: (Int) -> Unit,
         onBatchDeleteClicked: () -> Unit = {},
-        onOpenFolder: () -> Unit
+        onOpenFolder: () -> Unit,
+        onRequestAllFilesAccess: (() -> Unit)? = null
     ) {
         if (files.isEmpty()) {
+            val emptyMessage = buildString {
+                append("Belum ada file lagu yang diunduh.\n\nLokasi penyimpanan:\n")
+                append(storagePath)
+                if (onRequestAllFilesAccess != null) {
+                    append("\n\nJika kamu memiliki lagu lama dari instalasi sebelumnya atau salinan manual di Android 11+, aktifkan Akses Semua File agar file lama terbaca.")
+                }
+            }
             val emptyBuilder = AlertDialog.Builder(context)
                 .setTitle("Lagu Offline (0)")
-                .setMessage("Belum ada file lagu yang diunduh.\n\nLokasi penyimpanan:\n$storagePath")
-                .setPositiveButton("Buka Folder") { _, _ -> onOpenFolder() }
+                .setMessage(emptyMessage)
                 .setNegativeButton("Tutup", null)
+            if (onRequestAllFilesAccess != null) {
+                emptyBuilder
+                    .setPositiveButton("Izinkan Akses File") { _, _ -> onRequestAllFilesAccess() }
+                    .setNeutralButton("Buka Folder") { _, _ -> onOpenFolder() }
+            } else {
+                emptyBuilder.setPositiveButton("Buka Folder") { _, _ -> onOpenFolder() }
+            }
             showSafely(emptyBuilder)
             return
         }

@@ -96,6 +96,9 @@ class MusicBackgroundService : Service() {
         createNotificationChannel()
         initMediaSession()
         registerNoisyReceiver()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            startForegroundSafely(buildNotification())
+        }
     }
 
     private fun initMediaSession() {
