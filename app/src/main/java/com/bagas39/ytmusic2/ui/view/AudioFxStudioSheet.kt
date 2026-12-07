@@ -382,7 +382,7 @@ private fun SpeedPresetSection(
                 Surface(
                     onClick = { onSelectSpeedPreset(preset) },
                     shape = RoundedCornerShape(12.dp),
-                    color = if (isSelected) YtmPalette.CrimsonPrimary else YtmPalette.ControlSurface,
+                    color = if (isSelected) YtmPalette.ActiveTintBg else YtmPalette.ControlSurface,
                     border = BorderStroke(if (isFocused) 1.5.dp else 1.dp, borderColor),
                     modifier = Modifier
                         .weight(1f)
@@ -400,7 +400,7 @@ private fun SpeedPresetSection(
                     ) {
                         Text(
                             text = title,
-                            color = if (isSelected) Color.White else YtmPalette.TextPrimary,
+                            color = YtmPalette.TextPrimary,
                             fontSize = 13.sp,
                             fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
                             maxLines = 1,
@@ -409,7 +409,7 @@ private fun SpeedPresetSection(
                         Spacer(modifier = Modifier.height(2.dp))
                         Text(
                             text = subtitle,
-                            color = if (isSelected) YtmPalette.CrimsonSubtext else YtmPalette.TextMutedOnControl,
+                            color = if (isSelected) YtmPalette.AccentText else YtmPalette.TextMutedOnControl,
                             fontSize = 10.5.sp,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis

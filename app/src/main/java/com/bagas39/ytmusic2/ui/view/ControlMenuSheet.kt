@@ -360,7 +360,7 @@ fun ControlMenuSheet(
                                                 onClick = { onAudioQualitySelected(quality) },
                                                 shape = RoundedCornerShape(10.dp),
                                                 color = if (isSelected) {
-                                                    YtmPalette.CrimsonPrimary
+                                                    YtmPalette.ActiveTintBg
                                                 } else {
                                                     YtmPalette.ControlSurface
                                                 },
@@ -384,7 +384,7 @@ fun ControlMenuSheet(
                                                 ) {
                                                     Text(
                                                         text = quality.displayName,
-                                                        color = if (isSelected) Color.White else YtmPalette.TextPrimary,
+                                                        color = YtmPalette.TextPrimary,
                                                         fontSize = 12.5.sp,
                                                         fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                                                         maxLines = 1,
@@ -393,7 +393,7 @@ fun ControlMenuSheet(
                                                     Text(
                                                         text = quality.bitrateLabel,
                                                         color = if (isSelected) {
-                                                            YtmPalette.CrimsonSubtext
+                                                            YtmPalette.AccentText
                                                         } else {
                                                             YtmPalette.TextMutedOnControl
                                                         },

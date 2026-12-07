@@ -712,19 +712,31 @@ class PlayerViewController(private val rootView: View) {
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     DockMediaButton(
-                                        label = "Prev",
+                                        isPrevious = true,
                                         contentDescription = "Lagu sebelumnya",
                                         modifier = Modifier.weight(1f).height(44.dp),
                                         onClick = { onPreviousClicked?.invoke() }
                                     )
 
                                     var playFocused by remember { mutableStateOf(false) }
+                                    val isTransportPlaying = if (offlineVisibleState) {
+                                        playPauseLabelState == "Jeda"
+                                    } else {
+                                        lyricsIsPlayingState
+                                    }
                                     Button(
                                         onClick = { onPlayPauseClicked?.invoke() },
                                         modifier = Modifier
                                             .weight(1.35f)
                                             .height(46.dp)
-                                            .onFocusChanged { playFocused = isTvMode && it.hasFocus },
+                                            .onFocusChanged { playFocused = isTvMode && it.hasFocus }
+                                            .semantics {
+                                                contentDescription = if (isTransportPlaying) {
+                                                    "Jeda pemutaran"
+                                                } else {
+                                                    "Putar lagu"
+                                                }
+                                            },
                                         shape = RoundedCornerShape(14.dp),
                                         colors = ButtonDefaults.buttonColors(
                                             containerColor = YtmPalette.CrimsonPrimary,
@@ -737,17 +749,15 @@ class PlayerViewController(private val rootView: View) {
                                         },
                                         contentPadding = PaddingValues(horizontal = 10.dp)
                                     ) {
-                                        Text(
-                                            text = playPauseLabelState,
-                                            fontSize = 13.5.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
+                                        MediaPlayPauseVector(
+                                            isPlaying = isTransportPlaying,
+                                            tint = Color.White,
+                                            size = 20.dp
                                         )
                                     }
 
                                     DockMediaButton(
-                                        label = "Next",
+                                        isPrevious = false,
                                         contentDescription = "Lagu berikutnya",
                                         modifier = Modifier.weight(1f).height(44.dp),
                                         onClick = { onNextClicked?.invoke() }
@@ -907,7 +917,7 @@ class PlayerViewController(private val rootView: View) {
 
     @Composable
     private fun DockMediaButton(
-        label: String,
+        isPrevious: Boolean,
         contentDescription: String,
         modifier: Modifier = Modifier,
         onClick: () -> Unit
@@ -932,12 +942,10 @@ class PlayerViewController(private val rootView: View) {
             ),
             contentPadding = PaddingValues(horizontal = 8.dp)
         ) {
-            Text(
-                text = label,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+            MediaSkipVector(
+                isPrevious = isPrevious,
+                tint = YtmPalette.TextPrimary,
+                size = 18.dp
             )
         }
     }
@@ -1032,11 +1040,11 @@ class PlayerViewController(private val rootView: View) {
         val bgColor = if (isActive) YtmPalette.ActiveTintBg else YtmPalette.ControlSurface
         val borderColor = when {
             isFocused -> YtmPalette.FocusRing
-            isActive -> YtmPalette.CrimsonPrimary
+            isActive -> YtmPalette.ActiveBorder
             else -> YtmPalette.DockBorder
         }
         val textColor = YtmPalette.TextPrimary
-        val iconColor = if (isActive) YtmPalette.CrimsonPrimary else YtmPalette.TextPrimary.copy(alpha = 0.85f)
+        val iconColor = if (isActive) YtmPalette.ActiveBorder else YtmPalette.TextPrimary.copy(alpha = 0.85f)
 
         OutlinedButton(
             onClick = onClick,

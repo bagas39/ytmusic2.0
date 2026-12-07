@@ -1188,12 +1188,11 @@ private fun LyricsPlaybackFooter(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                LyricsFocusOutlinedButton(
-                    text = "Prev",
+                LyricsMediaIconButton(
+                    isPrevious = true,
+                    contentDescriptionText = "Lagu sebelumnya",
                     onClick = onPrevious,
-                    modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(12.dp),
-                    contentPadding = PaddingValues(horizontal = 8.dp)
+                    modifier = Modifier.weight(1f)
                 )
 
                 Button(
@@ -1201,7 +1200,10 @@ private fun LyricsPlaybackFooter(
                     modifier = Modifier
                         .weight(1.3f)
                         .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
-                        .onFocusChanged { isPlayFocused = isPlayTvMode && it.hasFocus },
+                        .onFocusChanged { isPlayFocused = isPlayTvMode && it.hasFocus }
+                        .semantics {
+                            contentDescription = if (isPlaying) "Jeda pemutaran" else "Putar lagu"
+                        },
                     shape = RoundedCornerShape(12.dp),
                     border = if (isPlayFocused) BorderStroke(1.5.dp, LyricsPalette.FocusRing) else null,
                     colors = ButtonDefaults.buttonColors(
@@ -1210,23 +1212,56 @@ private fun LyricsPlaybackFooter(
                     ),
                     contentPadding = PaddingValues(horizontal = 12.dp)
                 ) {
-                    Text(
-                        text = if (isPlaying) "Jeda" else "Putar",
-                        fontSize = 13.5.sp,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1
+                    MediaPlayPauseVector(
+                        isPlaying = isPlaying,
+                        tint = Color.White,
+                        size = 20.dp
                     )
                 }
 
-                LyricsFocusOutlinedButton(
-                    text = "Next",
+                LyricsMediaIconButton(
+                    isPrevious = false,
+                    contentDescriptionText = "Lagu berikutnya",
                     onClick = onNext,
-                    modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(12.dp),
-                    contentPadding = PaddingValues(horizontal = 8.dp)
+                    modifier = Modifier.weight(1f)
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun LyricsMediaIconButton(
+    isPrevious: Boolean,
+    contentDescriptionText: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val isTvMode = rememberIsAndroidTv()
+    var isFocused by remember { mutableStateOf(false) }
+
+    OutlinedButton(
+        onClick = onClick,
+        modifier = modifier
+            .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
+            .onFocusChanged { isFocused = isTvMode && it.hasFocus }
+            .semantics { contentDescription = contentDescriptionText },
+        shape = RoundedCornerShape(12.dp),
+        border = BorderStroke(
+            width = if (isFocused) 1.5.dp else 1.dp,
+            color = if (isFocused) LyricsPalette.FocusRing else LyricsPalette.ControlBorder
+        ),
+        colors = ButtonDefaults.outlinedButtonColors(
+            containerColor = LyricsPalette.ControlSurface,
+            contentColor = LyricsPalette.TextPrimary
+        ),
+        contentPadding = PaddingValues(horizontal = 8.dp)
+    ) {
+        MediaSkipVector(
+            isPrevious = isPrevious,
+            tint = LyricsPalette.TextPrimary,
+            size = 18.dp
+        )
     }
 }
 

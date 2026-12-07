@@ -299,7 +299,7 @@ private fun WrappedWindowSwitcher(
             Surface(
                 onClick = { onSelectWindow(window) },
                 shape = RoundedCornerShape(10.dp),
-                color = if (isSelected) YtmPalette.CrimsonPrimary else YtmPalette.ControlSurface,
+                color = if (isSelected) YtmPalette.ActiveTintBg else YtmPalette.ControlSurface,
                 border = BorderStroke(if (isFocused) 1.5.dp else 1.dp, borderColor),
                 modifier = Modifier
                     .weight(1f)
@@ -804,7 +804,7 @@ private fun SmartAutoDownloadCard(
                     Surface(
                         onClick = { onSelectMode(mode) },
                         shape = RoundedCornerShape(10.dp),
-                        color = if (isSelected) YtmPalette.CrimsonPrimary else YtmPalette.ControlSurface,
+                        color = if (isSelected) YtmPalette.ActiveTintBg else YtmPalette.ControlSurface,
                         border = BorderStroke(if (isChipFocused) 1.5.dp else 1.dp, chipBorder),
                         modifier = Modifier
                             .weight(1f)

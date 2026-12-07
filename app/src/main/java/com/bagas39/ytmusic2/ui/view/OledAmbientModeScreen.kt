@@ -1506,7 +1506,7 @@ private fun AmbientSecondaryTransportButton(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
-            AmbientSkipVector(
+            MediaSkipVector(
                 isPrevious = isPrevious,
                 tint = AmbientPalette.TextPrimary,
                 size = if (isCarMode) 22.dp else 19.dp
@@ -1540,10 +1540,11 @@ private fun AmbientPrimaryPlayButton(
         onClick = onClick,
         shape = RoundedCornerShape(18.dp),
         color = AmbientPalette.CrimsonPrimary,
-        border = BorderStroke(
-            width = if (isFocused) 2.dp else 1.5.dp,
-            color = if (isFocused) AmbientPalette.FocusRing else AmbientPalette.ActiveBorder
-        ),
+        border = if (isFocused) {
+            BorderStroke(2.dp, AmbientPalette.FocusRing)
+        } else {
+            null
+        },
         modifier = modifier
             .heightIn(min = minHeight)
             .focusRequester(focusRequester)
@@ -1559,7 +1560,7 @@ private fun AmbientPrimaryPlayButton(
             horizontalArrangement = Arrangement.Center,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            AmbientPlayPauseVector(
+            MediaPlayPauseVector(
                 isPlaying = isPlaying,
                 tint = Color.White,
                 size = if (isCarMode) 24.dp else 21.dp
@@ -1577,7 +1578,7 @@ private fun AmbientPrimaryPlayButton(
 }
 
 @Composable
-private fun AmbientSkipVector(
+internal fun MediaSkipVector(
     isPrevious: Boolean,
     tint: Color,
     size: Dp
@@ -1609,7 +1610,7 @@ private fun AmbientSkipVector(
 }
 
 @Composable
-private fun AmbientPlayPauseVector(
+internal fun MediaPlayPauseVector(
     isPlaying: Boolean,
     tint: Color,
     size: Dp
