@@ -26,6 +26,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -49,16 +50,22 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.bagas39.ytmusic2.ui.theme.YtmPalette
+import java.util.Locale
+import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.delay
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -79,19 +86,29 @@ fun YtmShieldStatsSheet(
     LaunchedEffect(visible) {
         if (visible) {
             isRendered = true
+            if (!sheetState.isVisible || sheetState.targetValue == SheetValue.Hidden) {
+                try {
+                    sheetState.show()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {}
+            }
         } else if (isRendered) {
             try {
                 if (sheetState.isVisible) {
                     sheetState.hide()
                 }
-            } finally {
+                isRendered = false
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
                 isRendered = false
             }
         }
     }
 
-    LaunchedEffect(isRendered) {
-        if (isRendered) {
+    LaunchedEffect(visible, isRendered) {
+        if (visible && isRendered) {
             delay(150L)
             try {
                 closeFocusRequester.requestFocus()
@@ -102,7 +119,7 @@ fun YtmShieldStatsSheet(
     if (!visible && !isRendered) return
 
     // Estimasi rata-rata bitrate stream video iklan 480p (~165 KB/detik)
-    val dataSavedMb = String.format("%.1f MB", totalSecondsSaved * 0.165f)
+    val dataSavedMb = String.format(Locale.US, "%.1f MB", totalSecondsSaved.coerceAtLeast(0) * 0.165f)
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -147,7 +164,7 @@ fun YtmShieldStatsSheet(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 10.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
@@ -335,6 +352,8 @@ fun YtmShieldStatsSheet(
                             .heightIn(min = 56.dp)
                             .onFocusChanged { isSaverFocused = it.hasFocus }
                             .semantics(mergeDescendants = true) {
+                                role = Role.Switch
+                                toggleableState = ToggleableState(dataSaverEnabled)
                                 selected = dataSaverEnabled
                                 contentDescription = if (dataSaverEnabled) {
                                     "Mode Audio Saja aktif, ketuk untuk mematikan"
@@ -366,7 +385,7 @@ fun YtmShieldStatsSheet(
                             }
                             Switch(
                                 checked = dataSaverEnabled,
-                                onCheckedChange = onDataSaverToggled,
+                                onCheckedChange = null,
                                 colors = SwitchDefaults.colors(
                                     checkedThumbColor = Color.White,
                                     checkedTrackColor = YtmPalette.CrimsonPrimary,

@@ -75,7 +75,11 @@ object AmbientLyricResolver {
                     ?.text
                     ?.trim()
                     .orEmpty()
-                return AmbientLyricDisplay.SyncedIntro(firstLine)
+                return if (firstLine.isEmpty()) {
+                    AmbientLyricDisplay.Unavailable(canRetry = false)
+                } else {
+                    AmbientLyricDisplay.SyncedIntro(firstLine)
+                }
             } else {
                 val nonBlank = lyricsResult.lines
                     .map { it.text.trim() }

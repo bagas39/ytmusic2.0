@@ -26,6 +26,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -64,6 +65,7 @@ import com.bagas39.ytmusic2.stats.SmartAutoDownloadMode
 import com.bagas39.ytmusic2.stats.StatsTimeWindow
 import com.bagas39.ytmusic2.stats.TrackStatEntry
 import com.bagas39.ytmusic2.ui.theme.YtmPalette
+import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.delay
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -83,19 +85,29 @@ fun PersonalMusicWrappedSheet(
     LaunchedEffect(visible) {
         if (visible) {
             isRendered = true
+            if (!sheetState.isVisible || sheetState.targetValue == SheetValue.Hidden) {
+                try {
+                    sheetState.show()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {}
+            }
         } else if (isRendered) {
             try {
                 if (sheetState.isVisible) {
                     sheetState.hide()
                 }
-            } finally {
+                isRendered = false
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
                 isRendered = false
             }
         }
     }
 
-    LaunchedEffect(isRendered) {
-        if (isRendered) {
+    LaunchedEffect(visible, isRendered) {
+        if (visible && isRendered) {
             delay(150L)
             try {
                 closeFocusRequester.requestFocus()
@@ -149,7 +161,7 @@ fun PersonalMusicWrappedSheet(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 10.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
@@ -393,7 +405,13 @@ private fun WrappedHeroSummaryCard(summary: ListeningStatsSummary) {
                 )
             }
 
-            if (summary.window == StatsTimeWindow.LAST_7_DAYS && summary.allTimeTotalPlays > summary.totalPlays) {
+            if (
+                summary.window == StatsTimeWindow.LAST_7_DAYS && (
+                    summary.allTimeTotalPlays > summary.totalPlays ||
+                        summary.allTimeAdsSkipped > summary.adsSkipped ||
+                        summary.allTimeTotalListenMs > summary.totalListenMs
+                    )
+            ) {
                 Text(
                     text = "Sepanjang waktu: ${ListeningStatsFormatter.formatListenDuration(summary.allTimeTotalListenMs)} · ${summary.allTimeTotalPlays} putaran · ${summary.allTimeAdsSkipped} iklan",
                     color = YtmPalette.TextMuted,

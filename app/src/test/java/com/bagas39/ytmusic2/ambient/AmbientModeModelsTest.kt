@@ -155,4 +155,38 @@ class AmbientModeModelsTest {
         )
         assertEquals(AmbientLyricDisplay.Unavailable(canRetry = false), idleWithoutResult)
     }
+
+    @Test
+    fun resolveReturnsUnavailableWhenSyncedLyricsHaveOnlyBlankLines() {
+        val blankSynced = LyricsResult(
+            title = "Instrumental",
+            artist = "Artist",
+            isSynced = true,
+            lines = listOf(
+                LyricLine(0L, ""),
+                LyricLine(1_000L, "   ")
+            ),
+            rawLrc = ""
+        )
+
+        val stateAtStart = AmbientLyricResolver.resolve(
+            trackTitle = "Instrumental",
+            lyricsResult = blankSynced,
+            isLoading = false,
+            isNotFound = false,
+            currentPositionMs = 0L,
+            durationMs = 180_000L
+        )
+        assertEquals(AmbientLyricDisplay.Unavailable(canRetry = false), stateAtStart)
+
+        val stateMidTrack = AmbientLyricResolver.resolve(
+            trackTitle = "Instrumental",
+            lyricsResult = blankSynced,
+            isLoading = false,
+            isNotFound = false,
+            currentPositionMs = 2_000L,
+            durationMs = 180_000L
+        )
+        assertEquals(AmbientLyricDisplay.Unavailable(canRetry = false), stateMidTrack)
+    }
 }

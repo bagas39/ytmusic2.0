@@ -132,6 +132,7 @@ class PlayerViewController(private val rootView: View) {
     private var ambientModeVisibleState by mutableStateOf(false)
     private var ambientArtworkSourceState by mutableStateOf("")
     private var ambientIsOfflineModeState by mutableStateOf(false)
+    private var isDockExpanded by mutableStateOf(true)
 
     var onPreviousClicked: (() -> Unit)? = null
     var onPlayPauseClicked: (() -> Unit)? = null
@@ -321,7 +322,6 @@ class PlayerViewController(private val rootView: View) {
             }
         }
 
-        var isDockExpanded by remember { mutableStateOf(true) }
         var isHandleFocused by remember { mutableStateOf(false) }
         val hasActiveMenuSettings = audioFxState.isAnyEffectActive ||
             sleepTimerRemainingMsState > 0L
@@ -347,9 +347,9 @@ class PlayerViewController(private val rootView: View) {
                         .pointerInput(Unit) {
                             detectVerticalDragGestures { _, dragAmount ->
                                 if (dragAmount > 12) {
-                                    isDockExpanded = false
+                                    updateDockExpanded(false)
                                 } else if (dragAmount < -12) {
-                                    isDockExpanded = true
+                                    updateDockExpanded(true)
                                 }
                             }
                         }
@@ -359,7 +359,7 @@ class PlayerViewController(private val rootView: View) {
                                 Modifier.focusProperties { canFocus = false }
                             } else {
                                 Modifier
-                                    .clickable { isDockExpanded = !isDockExpanded }
+                                    .clickable { updateDockExpanded(!isDockExpanded) }
                                     .semantics(mergeDescendants = true) {
                                         contentDescription = if (isDockExpanded) {
                                             "Sembunyikan panel kontrol"
@@ -423,7 +423,7 @@ class PlayerViewController(private val rootView: View) {
                             .pointerInput(Unit) {
                                 detectVerticalDragGestures { _, dragAmount ->
                                     if (dragAmount > 20) {
-                                        isDockExpanded = false
+                                        updateDockExpanded(false)
                                     }
                                 }
                             }
@@ -1027,6 +1027,14 @@ class PlayerViewController(private val rootView: View) {
         }
     }
 
+    private fun updateDockExpanded(expanded: Boolean) {
+        isDockExpanded = expanded
+        if (!expanded && isDraggingSliderState) {
+            isDraggingSliderState = false
+            onSeekTrackingChanged?.invoke(false)
+        }
+    }
+
     fun showOfflinePlayer(title: String, durationMs: Int) {
         offlineTitleState = title
         val safeDuration = if (durationMs > 0) durationMs else 1000
@@ -1034,6 +1042,8 @@ class PlayerViewController(private val rootView: View) {
         offlineCurrentMsState = 0
         sliderDragValueState = 0f
         isDraggingSliderState = false
+        onSeekTrackingChanged?.invoke(false)
+        updateDockExpanded(true)
         playPauseLabelState = "Jeda"
         offlineVisibleState = true
     }
@@ -1041,6 +1051,7 @@ class PlayerViewController(private val rootView: View) {
     fun hideOfflinePlayer() {
         offlineVisibleState = false
         isDraggingSliderState = false
+        onSeekTrackingChanged?.invoke(false)
         playPauseLabelState = "Putar / Jeda"
     }
 
@@ -1139,6 +1150,13 @@ class PlayerViewController(private val rootView: View) {
     }
 
     private fun setAmbientModeVisible(visible: Boolean) {
+        if (visible) {
+            hideLyricsSheet()
+            hideAudioFxSheet()
+            hideControlMenuSheet()
+            hideShieldStatsSheet()
+            hideWrappedSheet()
+        }
         ambientModeVisibleState = visible
         composeAmbientOverlay?.visibility = if (visible) View.VISIBLE else View.GONE
         mainContentContainer?.importantForAccessibility = if (visible) {
@@ -1150,6 +1168,22 @@ class PlayerViewController(private val rootView: View) {
             ViewGroup.FOCUS_BLOCK_DESCENDANTS
         } else {
             ViewGroup.FOCUS_AFTER_DESCENDANTS
+        }
+        if (visible) {
+            composeAmbientOverlay?.post {
+                if (ambientModeVisibleState) {
+                    composeAmbientOverlay.requestFocus()
+                }
+            }
+        } else {
+            val webView = rootView.findViewById<View>(R.id.webViewYoutubeMusic)
+            composeControlDock.post {
+                if (!ambientModeVisibleState) {
+                    if (!composeControlDock.requestFocus(View.FOCUS_DOWN)) {
+                        webView?.requestFocus()
+                    }
+                }
+            }
         }
     }
 
@@ -1197,6 +1231,7 @@ class PlayerViewController(private val rootView: View) {
         lyricsTrackTitleState = title
         lyricsTrackArtistState = artist
         lyricsIsPlayingState = isPlaying
+        playPauseLabelState = if (isPlaying) "Jeda" else "Putar"
         lyricsPositionMsState = positionMs.coerceAtLeast(0L)
         lyricsDurationMsState = durationMs.coerceAtLeast(0L)
         ambientArtworkSourceState = artworkSource

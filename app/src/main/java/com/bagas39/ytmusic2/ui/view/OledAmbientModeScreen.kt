@@ -30,8 +30,10 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
@@ -55,6 +57,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -81,11 +84,15 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.bagas39.ytmusic2.ambient.AmbientArtworkLoader
 import com.bagas39.ytmusic2.ambient.AmbientArtworkState
 import com.bagas39.ytmusic2.ambient.AmbientBurnInCalculator
@@ -193,7 +200,11 @@ fun OledAmbientModeOverlay(
     )
 
     // Keep spinning vinyl angle continuous without resetting to zero when paused.
-    var vinylRotationDeg by remember { mutableFloatStateOf(0f) }
+    // Store in a raw state holder so per-frame updates only invalidate draw/graphicsLayer phases.
+    val vinylRotationState = remember { mutableFloatStateOf(0f) }
+    val rotationDegProvider: () -> Float = remember(vinylRotationState) {
+        { vinylRotationState.floatValue }
+    }
     LaunchedEffect(isPlaying, effectiveMotionEnabled) {
         if (!isPlaying || !effectiveMotionEnabled) return@LaunchedEffect
         var lastFrameMs = withFrameMillis { it }
@@ -201,7 +212,7 @@ fun OledAmbientModeOverlay(
             val frameMs = withFrameMillis { it }
             val deltaSec = ((frameMs - lastFrameMs).coerceIn(0L, 100L)) / 1000f
             lastFrameMs = frameMs
-            vinylRotationDeg = (vinylRotationDeg + deltaSec * 15f) % 360f
+            vinylRotationState.floatValue = (vinylRotationState.floatValue + deltaSec * 15f) % 360f
         }
     }
 
@@ -242,17 +253,29 @@ fun OledAmbientModeOverlay(
 
     val hostView = LocalView.current
     val hostWindow = remember(context) { context.findActivity()?.window }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val trackKey = "$trackTitle|$trackArtist"
 
     BackHandler(enabled = true, onBack = onDismiss)
 
-    DisposableEffect(hostWindow, hostView) {
+    DisposableEffect(hostWindow, hostView, lifecycleOwner) {
         val window = hostWindow
+        val prevDecorBackground = window?.decorView?.background
+        @Suppress("DEPRECATION")
+        val prevStatusBarColor = window?.statusBarColor ?: 0xFF0A0A0A.toInt()
+        @Suppress("DEPRECATION")
+        val prevNavigationBarColor = window?.navigationBarColor ?: 0xFF0A0A0A.toInt()
         val prevCutoutMode = if (window != null && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
             window.attributes.layoutInDisplayCutoutMode
         } else {
             0
         }
-        if (window != null) {
+        val insetsController = window?.let { WindowCompat.getInsetsController(it, hostView) }
+        val prevSystemBarsBehavior = insetsController?.systemBarsBehavior
+            ?: WindowInsetsControllerCompat.BEHAVIOR_DEFAULT
+
+        fun applyImmersiveMode() {
+            if (window == null) return
             window.decorView.setBackgroundColor(android.graphics.Color.BLACK)
             @Suppress("DEPRECATION")
             window.statusBarColor = android.graphics.Color.BLACK
@@ -265,26 +288,39 @@ fun OledAmbientModeOverlay(
                         android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
                 }
             }
-            WindowCompat.getInsetsController(window, hostView).apply {
+            insetsController?.apply {
                 systemBarsBehavior =
                     WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
                 hide(WindowInsetsCompat.Type.systemBars())
             }
         }
+
+        applyImmersiveMode()
+        val lifecycleObserver = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                applyImmersiveMode()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(lifecycleObserver)
+
         onDispose {
+            lifecycleOwner.lifecycle.removeObserver(lifecycleObserver)
             if (window != null) {
                 window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                window.decorView.background = prevDecorBackground
                 if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
                     window.attributes = window.attributes.apply {
                         layoutInDisplayCutoutMode = prevCutoutMode
                     }
                 }
                 @Suppress("DEPRECATION")
-                window.statusBarColor = 0xFF0A0A0A.toInt()
+                window.statusBarColor = prevStatusBarColor
                 @Suppress("DEPRECATION")
-                window.navigationBarColor = 0xFF0A0A0A.toInt()
-                WindowCompat.getInsetsController(window, hostView)
-                    .show(WindowInsetsCompat.Type.systemBars())
+                window.navigationBarColor = prevNavigationBarColor
+                insetsController?.apply {
+                    systemBarsBehavior = prevSystemBarsBehavior
+                    show(WindowInsetsCompat.Type.systemBars())
+                }
             }
         }
     }
@@ -341,55 +377,76 @@ fun OledAmbientModeOverlay(
                     .fillMaxSize()
                     .background(AmbientPalette.PureBlack)
                     .displayCutoutPadding()
-                    .padding(horizontal = 20.dp, vertical = 18.dp)
-                    .offset(x = shiftAnimX, y = shiftAnimY)
+                    .offset { IntOffset(shiftAnimX.roundToPx(), shiftAnimY.roundToPx()) }
             ) {
                 val availableWidth = maxWidth
                 val availableHeight = maxHeight
+                val isShortHeight = availableHeight < 400.dp
                 val isLandscapeLayout = availableWidth >= 600.dp || availableWidth > availableHeight
                 val isNarrowPortrait = !isLandscapeLayout && availableWidth < 410.dp
+                val isCompactPortrait = !isLandscapeLayout &&
+                    (availableHeight < 560.dp || (isCarMode && availableHeight < 640.dp))
+
+                val contentModifier = Modifier
+                    .fillMaxSize()
+                    .padding(
+                        horizontal = if (isShortHeight) 16.dp else 20.dp,
+                        vertical = if (isShortHeight) 10.dp else 18.dp
+                    )
 
                 if (isLandscapeLayout) {
-                    val discSize = minOf(availableHeight * 0.56f, availableWidth * 0.28f)
-                        .coerceIn(104.dp, 210.dp)
+                    val discSize = minOf(availableHeight * 0.52f, availableWidth * 0.28f)
+                        .coerceIn(if (isShortHeight) 84.dp else 104.dp, 210.dp)
                     Row(
-                        modifier = Modifier.fillMaxSize(),
-                        horizontalArrangement = Arrangement.spacedBy(20.dp),
+                        modifier = contentModifier,
+                        horizontalArrangement = Arrangement.spacedBy(if (isShortHeight) 16.dp else 20.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(
                             modifier = Modifier
                                 .weight(0.42f)
-                                .fillMaxHeight(),
+                                .fillMaxHeight()
+                                .then(if (isShortHeight) Modifier.verticalScroll(rememberScrollState()) else Modifier),
                             horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.SpaceBetween
+                            verticalArrangement = if (isShortHeight) {
+                                Arrangement.spacedBy(8.dp, Alignment.CenterVertically)
+                            } else {
+                                Arrangement.SpaceBetween
+                            }
                         ) {
                             AmbientClockBlock(
                                 timeText = clockPair.first,
                                 dateText = clockPair.second,
                                 isOfflineMode = isOfflineMode,
                                 hasTrack = trackTitle.isNotBlank(),
-                                isCarMode = isCarMode,
+                                isCarMode = isCarMode && !isShortHeight,
                                 alignment = Alignment.CenterHorizontally
                             )
 
                             VinylDiscCenterpiece(
                                 discSize = discSize,
                                 artworkState = artworkState,
-                                rotationDeg = vinylRotationDeg,
+                                rotationDegProvider = rotationDegProvider,
                                 isPlaying = isPlaying,
                                 isMotionActive = effectiveMotionEnabled,
                                 showEqualizerBars = !isCarMode && availableHeight >= 340.dp
                             )
 
-                            Spacer(modifier = Modifier.height(4.dp))
+                            if (!isShortHeight) {
+                                Spacer(modifier = Modifier.height(4.dp))
+                            }
                         }
 
                         Column(
                             modifier = Modifier
                                 .weight(0.58f)
-                                .fillMaxHeight(),
-                            verticalArrangement = Arrangement.SpaceBetween
+                                .fillMaxHeight()
+                                .then(if (isShortHeight) Modifier.verticalScroll(rememberScrollState()) else Modifier),
+                            verticalArrangement = if (isShortHeight) {
+                                Arrangement.spacedBy(8.dp, Alignment.CenterVertically)
+                            } else {
+                                Arrangement.SpaceBetween
+                            }
                         ) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -400,7 +457,7 @@ fun OledAmbientModeOverlay(
                                     isCarMode = isCarMode,
                                     isMotionEnabled = effectiveMotionEnabled,
                                     systemReducedMotion = systemReducedMotion,
-                                    compactLabels = false,
+                                    compactLabels = isShortHeight,
                                     onToggleCarMode = toggleCarMode,
                                     onToggleMotion = toggleMotion,
                                     onDismiss = onDismiss
@@ -411,17 +468,20 @@ fun OledAmbientModeOverlay(
                                 trackTitle = trackTitle,
                                 trackArtist = trackArtist,
                                 isCarMode = isCarMode,
-                                centerAligned = false
+                                centerAligned = false,
+                                isCompactHeight = isShortHeight
                             )
 
                             AmbientLyricSpotlight(
                                 lyricDisplay = resolvedLyrics,
                                 isCarMode = isCarMode,
+                                isCompactHeight = isShortHeight,
                                 onRetryLyrics = onRetryLyrics
                             )
 
-                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Column(verticalArrangement = Arrangement.spacedBy(if (isShortHeight) 6.dp else 10.dp)) {
                                 AmbientProgressSection(
+                                    trackKey = trackKey,
                                     currentPositionMs = currentPositionMs,
                                     durationMs = durationMs,
                                     onSeekTo = onSeekTo
@@ -429,6 +489,7 @@ fun OledAmbientModeOverlay(
                                 AmbientTransportControls(
                                     isPlaying = isPlaying,
                                     isCarMode = isCarMode,
+                                    isCompactHeight = isShortHeight,
                                     playFocusRequester = playButtonFocusRequester,
                                     onPrevious = onPrevious,
                                     onPlayPause = onPlayPause,
@@ -440,13 +501,19 @@ fun OledAmbientModeOverlay(
                 } else {
                     val discSize = minOf(
                         maxWidth * 0.50f,
-                        maxHeight * (if (isCarMode) 0.21f else 0.26f)
-                    ).coerceIn(112.dp, 224.dp)
+                        maxHeight * (if (isCarMode) 0.20f else 0.25f)
+                    ).coerceIn(if (isShortHeight) 76.dp else 104.dp, 224.dp)
 
                     Column(
-                        modifier = Modifier.fillMaxSize(),
+                        modifier = contentModifier.then(
+                            if (isCompactPortrait) Modifier.verticalScroll(rememberScrollState()) else Modifier
+                        ),
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.SpaceBetween
+                        verticalArrangement = if (isCompactPortrait) {
+                            Arrangement.spacedBy(if (isShortHeight) 8.dp else 10.dp)
+                        } else {
+                            Arrangement.SpaceBetween
+                        }
                     ) {
                         Column(
                             modifier = Modifier.fillMaxWidth(),
@@ -462,7 +529,7 @@ fun OledAmbientModeOverlay(
                                     dateText = clockPair.second,
                                     isOfflineMode = isOfflineMode,
                                     hasTrack = trackTitle.isNotBlank(),
-                                    isCarMode = isCarMode,
+                                    isCarMode = isCarMode && !isShortHeight,
                                     alignment = Alignment.Start
                                 )
 
@@ -511,31 +578,34 @@ fun OledAmbientModeOverlay(
                         VinylDiscCenterpiece(
                             discSize = discSize,
                             artworkState = artworkState,
-                            rotationDeg = vinylRotationDeg,
+                            rotationDegProvider = rotationDegProvider,
                             isPlaying = isPlaying,
                             isMotionActive = effectiveMotionEnabled,
-                            showEqualizerBars = !isCarMode
+                            showEqualizerBars = !isCarMode && !isShortHeight
                         )
 
                         Column(
                             modifier = Modifier.fillMaxWidth(),
-                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(if (isShortHeight) 8.dp else 12.dp),
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
                             AmbientTrackHeader(
                                 trackTitle = trackTitle,
                                 trackArtist = trackArtist,
                                 isCarMode = isCarMode,
-                                centerAligned = true
+                                centerAligned = true,
+                                isCompactHeight = isShortHeight
                             )
 
                             AmbientLyricSpotlight(
                                 lyricDisplay = resolvedLyrics,
                                 isCarMode = isCarMode,
+                                isCompactHeight = isShortHeight,
                                 onRetryLyrics = onRetryLyrics
                             )
 
                             AmbientProgressSection(
+                                trackKey = trackKey,
                                 currentPositionMs = currentPositionMs,
                                 durationMs = durationMs,
                                 onSeekTo = onSeekTo
@@ -544,6 +614,7 @@ fun OledAmbientModeOverlay(
                             AmbientTransportControls(
                                 isPlaying = isPlaying,
                                 isCarMode = isCarMode,
+                                isCompactHeight = isShortHeight,
                                 playFocusRequester = playButtonFocusRequester,
                                 onPrevious = onPrevious,
                                 onPlayPause = onPlayPause,
@@ -750,7 +821,7 @@ private fun AmbientCloseButton(onDismiss: () -> Unit) {
 private fun VinylDiscCenterpiece(
     discSize: Dp,
     artworkState: AmbientArtworkState,
-    rotationDeg: Float,
+    rotationDegProvider: () -> Float,
     isPlaying: Boolean,
     isMotionActive: Boolean,
     showEqualizerBars: Boolean
@@ -787,7 +858,7 @@ private fun VinylDiscCenterpiece(
                     )
                 }
                 // Rotate groove glint arcs so motion stays legible even when no cover art is loaded.
-                rotate(degrees = rotationDeg, pivot = center) {
+                rotate(degrees = rotationDegProvider(), pivot = center) {
                     val arcInset = radius * 0.14f
                     val arcSize = Size(size.width - arcInset * 2f, size.height - arcInset * 2f)
                     drawArc(
@@ -814,21 +885,24 @@ private fun VinylDiscCenterpiece(
             val coverSize = discSize * 0.62f
             when (artworkState) {
                 is AmbientArtworkState.Ready -> {
+                    val imageBitmap = remember(artworkState.bitmap) {
+                        artworkState.bitmap.asImageBitmap()
+                    }
                     Image(
-                        bitmap = artworkState.bitmap.asImageBitmap(),
+                        bitmap = imageBitmap,
                         contentDescription = null,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier
                             .size(coverSize)
                             .clip(CircleShape)
-                            .graphicsLayer { rotationZ = rotationDeg }
+                            .graphicsLayer { rotationZ = rotationDegProvider() }
                     )
                 }
                 is AmbientArtworkState.Loading -> {
                     Surface(
                         modifier = Modifier
                             .size(coverSize)
-                            .graphicsLayer { rotationZ = rotationDeg },
+                            .graphicsLayer { rotationZ = rotationDegProvider() },
                         shape = CircleShape,
                         color = AmbientPalette.ActiveTintBg,
                         border = BorderStroke(1.dp, AmbientPalette.ActiveBorder)
@@ -847,7 +921,7 @@ private fun VinylDiscCenterpiece(
                     Surface(
                         modifier = Modifier
                             .size(coverSize)
-                            .graphicsLayer { rotationZ = rotationDeg },
+                            .graphicsLayer { rotationZ = rotationDegProvider() },
                         shape = CircleShape,
                         color = AmbientPalette.ActiveTintBg,
                         border = BorderStroke(1.dp, AmbientPalette.ActiveBorder)
@@ -881,7 +955,7 @@ private fun VinylDiscCenterpiece(
 
         if (showEqualizerBars) {
             AmbientCadenceBars(
-                rotationDeg = rotationDeg,
+                rotationDegProvider = rotationDegProvider,
                 animate = isPlaying && isMotionActive
             )
         }
@@ -890,29 +964,36 @@ private fun VinylDiscCenterpiece(
 
 @Composable
 private fun AmbientCadenceBars(
-    rotationDeg: Float,
+    rotationDegProvider: () -> Float,
     animate: Boolean
 ) {
     val staticHeights = remember { listOf(6f, 11f, 16f, 11f, 6f) }
     val barColor = if (animate) AmbientPalette.ActiveBorder else AmbientPalette.ControlBorder
-    Row(
-        horizontalArrangement = Arrangement.spacedBy(5.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier.height(18.dp)
+    Canvas(
+        modifier = Modifier
+            .width(40.dp)
+            .height(18.dp)
     ) {
+        val deg = if (animate) rotationDegProvider() else 0f
+        val barWidthPx = 4.dp.toPx()
+        val gapPx = 5.dp.toPx()
+        val cornerPx = 2.dp.toPx()
+        val cornerRadius = CornerRadius(cornerPx, cornerPx)
         for (index in 0 until 5) {
             val hDp = if (animate) {
-                val wave = abs(sin((rotationDeg * 0.14) + index * 1.05))
-                (6f + (12f * wave.toFloat())).dp
+                val wave = abs(sin((deg * 0.14) + index * 1.05))
+                6f + (12f * wave.toFloat())
             } else {
-                staticHeights[index].dp
+                staticHeights[index]
             }
-            Box(
-                modifier = Modifier
-                    .width(4.dp)
-                    .height(hDp)
-                    .clip(RoundedCornerShape(2.dp))
-                    .background(barColor)
+            val barHeightPx = hDp.dp.toPx().coerceAtMost(size.height)
+            val x = index * (barWidthPx + gapPx)
+            val y = (size.height - barHeightPx) / 2f
+            drawRoundRect(
+                color = barColor,
+                topLeft = Offset(x, y),
+                size = Size(barWidthPx, barHeightPx),
+                cornerRadius = cornerRadius
             )
         }
     }
@@ -923,7 +1004,8 @@ private fun AmbientTrackHeader(
     trackTitle: String,
     trackArtist: String,
     isCarMode: Boolean,
-    centerAligned: Boolean
+    centerAligned: Boolean,
+    isCompactHeight: Boolean = false
 ) {
     val hasTrack = trackTitle.isNotBlank()
     val displayTitle = if (hasTrack) trackTitle else "Belum Ada Lagu Diputar"
@@ -937,14 +1019,18 @@ private fun AmbientTrackHeader(
     Column(
         modifier = Modifier.fillMaxWidth(),
         horizontalAlignment = if (centerAligned) Alignment.CenterHorizontally else Alignment.Start,
-        verticalArrangement = Arrangement.spacedBy(4.dp)
+        verticalArrangement = Arrangement.spacedBy(if (isCompactHeight) 2.dp else 4.dp)
     ) {
         Text(
             text = displayTitle,
             color = AmbientPalette.TextPrimary,
-            fontSize = if (isCarMode) 22.sp else 19.sp,
+            fontSize = when {
+                isCompactHeight -> if (isCarMode) 18.sp else 16.sp
+                isCarMode -> 22.sp
+                else -> 19.sp
+            },
             fontWeight = FontWeight.Bold,
-            maxLines = 2,
+            maxLines = if (isCompactHeight) 1 else 2,
             overflow = TextOverflow.Ellipsis,
             textAlign = textAlign,
             modifier = Modifier
@@ -954,7 +1040,11 @@ private fun AmbientTrackHeader(
         Text(
             text = displaySubtitle,
             color = AmbientPalette.TextSecondary,
-            fontSize = if (isCarMode) 15.sp else 13.5.sp,
+            fontSize = when {
+                isCompactHeight -> 13.sp
+                isCarMode -> 15.sp
+                else -> 13.5.sp
+            },
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             textAlign = textAlign,
@@ -967,6 +1057,7 @@ private fun AmbientTrackHeader(
 private fun AmbientLyricSpotlight(
     lyricDisplay: AmbientLyricDisplay,
     isCarMode: Boolean,
+    isCompactHeight: Boolean = false,
     onRetryLyrics: () -> Unit
 ) {
     val isActiveLine = lyricDisplay is AmbientLyricDisplay.ActiveLine
@@ -981,18 +1072,21 @@ private fun AmbientLyricSpotlight(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 12.dp),
+                .padding(
+                    horizontal = 16.dp,
+                    vertical = if (isCompactHeight) 8.dp else 12.dp
+                ),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            verticalArrangement = Arrangement.spacedBy(if (isCompactHeight) 6.dp else 8.dp)
         ) {
             when (lyricDisplay) {
                 is AmbientLyricDisplay.NoTrack -> {
                     Text(
                         text = "Lirik aktif akan tampil di sini saat musik diputar",
                         color = AmbientPalette.TextMuted,
-                        fontSize = if (isCarMode) 15.sp else 13.5.sp,
+                        fontSize = if (isCarMode && !isCompactHeight) 15.sp else 13.5.sp,
                         textAlign = TextAlign.Center,
-                        maxLines = 2,
+                        maxLines = if (isCompactHeight) 1 else 2,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
@@ -1000,7 +1094,7 @@ private fun AmbientLyricSpotlight(
                     Text(
                         text = "Memuat lirik sinkron...",
                         color = AmbientPalette.TextSecondary,
-                        fontSize = if (isCarMode) 16.sp else 14.sp,
+                        fontSize = if (isCarMode && !isCompactHeight) 16.sp else 14.sp,
                         textAlign = TextAlign.Center,
                         maxLines = 1
                     )
@@ -1014,9 +1108,9 @@ private fun AmbientLyricSpotlight(
                     Text(
                         text = introText,
                         color = AmbientPalette.TextSecondary,
-                        fontSize = if (isCarMode) 16.sp else 14.sp,
+                        fontSize = if (isCarMode && !isCompactHeight) 16.sp else 14.sp,
                         textAlign = TextAlign.Center,
-                        maxLines = 2,
+                        maxLines = if (isCompactHeight) 1 else 2,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
@@ -1028,10 +1122,14 @@ private fun AmbientLyricSpotlight(
                         } else {
                             AmbientPalette.TextPrimary
                         },
-                        fontSize = if (isCarMode) 19.sp else 16.sp,
+                        fontSize = when {
+                            isCompactHeight -> if (isCarMode) 16.sp else 14.5.sp
+                            isCarMode -> 19.sp
+                            else -> 16.sp
+                        },
                         fontWeight = FontWeight.SemiBold,
                         textAlign = TextAlign.Center,
-                        maxLines = 2,
+                        maxLines = if (isCompactHeight) 1 else 2,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
@@ -1039,9 +1137,9 @@ private fun AmbientLyricSpotlight(
                     Text(
                         text = "Lirik belum tersedia untuk lagu ini",
                         color = AmbientPalette.TextMuted,
-                        fontSize = if (isCarMode) 15.sp else 13.5.sp,
+                        fontSize = if (isCarMode && !isCompactHeight) 15.sp else 13.5.sp,
                         textAlign = TextAlign.Center,
-                        maxLines = 2
+                        maxLines = if (isCompactHeight) 1 else 2
                     )
                     if (lyricDisplay.canRetry) {
                         var isRetryFocused by remember { mutableStateOf(false) }
@@ -1072,6 +1170,7 @@ private fun AmbientLyricSpotlight(
 
 @Composable
 private fun AmbientProgressSection(
+    trackKey: String,
     currentPositionMs: Long,
     durationMs: Long,
     onSeekTo: (Long) -> Unit
@@ -1094,7 +1193,9 @@ private fun AmbientProgressSection(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text(
-                    text = FormatUtils.formatDuration(safePositionMs.toInt()),
+                    text = FormatUtils.formatDuration(
+                        safePositionMs.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+                    ),
                     color = AmbientPalette.TextMuted,
                     fontSize = 12.sp,
                     fontFamily = FontFamily.Monospace
@@ -1110,27 +1211,33 @@ private fun AmbientProgressSection(
         return
     }
 
-    var isDragging by remember { mutableStateOf(false) }
-    var dragPositionMs by remember { mutableFloatStateOf(0f) }
-    val clampedPosition = safePositionMs.coerceAtMost(durationMs)
-    val sliderValue = if (isDragging) dragPositionMs else clampedPosition.toFloat()
+    val safeDurationMs = durationMs.coerceAtLeast(0L)
+    var isDragging by remember(trackKey, safeDurationMs) { mutableStateOf(false) }
+    var dragPositionMs by remember(trackKey, safeDurationMs) { mutableFloatStateOf(0f) }
+    val clampedPosition = safePositionMs.coerceAtMost(safeDurationMs)
+    val sliderValue = if (isDragging) {
+        dragPositionMs.coerceIn(0f, safeDurationMs.toFloat())
+    } else {
+        clampedPosition.toFloat()
+    }
+    val displayPositionMs = sliderValue.toLong().coerceIn(0L, safeDurationMs)
 
     Column(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
         Slider(
-            value = sliderValue.coerceIn(0f, durationMs.toFloat()),
+            value = sliderValue.coerceIn(0f, safeDurationMs.toFloat()),
             onValueChange = { nextValue ->
                 isDragging = true
-                dragPositionMs = nextValue
+                dragPositionMs = nextValue.coerceIn(0f, safeDurationMs.toFloat())
             },
             onValueChangeFinished = {
-                val targetMs = dragPositionMs.toLong().coerceIn(0L, durationMs)
+                val targetMs = dragPositionMs.toLong().coerceIn(0L, safeDurationMs)
                 isDragging = false
                 onSeekTo(targetMs)
             },
-            valueRange = 0f..durationMs.toFloat(),
+            valueRange = 0f..safeDurationMs.toFloat(),
             colors = SliderDefaults.colors(
                 thumbColor = AmbientPalette.TextPrimary,
                 activeTrackColor = AmbientPalette.ActiveBorder,
@@ -1145,13 +1252,17 @@ private fun AmbientProgressSection(
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Text(
-                text = FormatUtils.formatDuration(sliderValue.toInt()),
+                text = FormatUtils.formatDuration(
+                    displayPositionMs.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+                ),
                 color = AmbientPalette.TextMuted,
                 fontSize = 12.sp,
                 fontFamily = FontFamily.Monospace
             )
             Text(
-                text = FormatUtils.formatDuration(durationMs.toInt()),
+                text = FormatUtils.formatDuration(
+                    safeDurationMs.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+                ),
                 color = AmbientPalette.TextMuted,
                 fontSize = 12.sp,
                 fontFamily = FontFamily.Monospace
@@ -1164,13 +1275,22 @@ private fun AmbientProgressSection(
 private fun AmbientTransportControls(
     isPlaying: Boolean,
     isCarMode: Boolean,
+    isCompactHeight: Boolean = false,
     playFocusRequester: FocusRequester,
     onPrevious: () -> Unit,
     onPlayPause: () -> Unit,
     onNext: () -> Unit
 ) {
-    val sideMinHeight = if (isCarMode) 72.dp else 60.dp
-    val centerMinHeight = if (isCarMode) 82.dp else 68.dp
+    val sideMinHeight = when {
+        isCompactHeight -> if (isCarMode) 52.dp else 46.dp
+        isCarMode -> 72.dp
+        else -> 60.dp
+    }
+    val centerMinHeight = when {
+        isCompactHeight -> if (isCarMode) 56.dp else 50.dp
+        isCarMode -> 82.dp
+        else -> 68.dp
+    }
 
     Row(
         modifier = Modifier.fillMaxWidth(),

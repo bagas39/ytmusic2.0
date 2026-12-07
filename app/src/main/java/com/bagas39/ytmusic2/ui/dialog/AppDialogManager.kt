@@ -1,28 +1,98 @@
 package com.bagas39.ytmusic2.ui.dialog
 
+import android.app.Activity
 import android.content.Context
 import android.text.InputType
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
+import androidx.lifecycle.DefaultLifecycleObserver
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
 import com.bagas39.ytmusic2.util.FormatUtils
 import java.io.File
 
 class AppDialogManager(private val context: Context) {
+
+    private var activeDialog: AlertDialog? = null
+
+    private val lifecycleObserver = object : DefaultLifecycleObserver {
+        override fun onDestroy(owner: LifecycleOwner) {
+            dismissActiveDialog()
+            owner.lifecycle.removeObserver(this)
+        }
+    }
+
+    init {
+        val lifecycle = (context as? LifecycleOwner)?.lifecycle
+        if (lifecycle != null && lifecycle.currentState != Lifecycle.State.DESTROYED) {
+            lifecycle.addObserver(lifecycleObserver)
+        }
+    }
+
+    private fun canShowDialog(): Boolean {
+        val activity = context as? Activity ?: return true
+        return !activity.isFinishing && !activity.isDestroyed
+    }
+
+    private fun dismissActiveDialog() {
+        val current = activeDialog
+        activeDialog = null
+        if (current != null) {
+            try {
+                if (current.isShowing) {
+                    current.dismiss()
+                }
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    private fun showSafely(
+        builder: AlertDialog.Builder,
+        onDismiss: (() -> Unit)? = null
+    ): AlertDialog? {
+        if (!canShowDialog()) return null
+        return showDialogSafely(builder.create(), onDismiss)
+    }
+
+    private fun showDialogSafely(
+        dialog: AlertDialog,
+        onDismiss: (() -> Unit)? = null
+    ): AlertDialog? {
+        if (!canShowDialog()) return null
+        dismissActiveDialog()
+        activeDialog = dialog
+        dialog.setOnDismissListener {
+            if (activeDialog === dialog) {
+                activeDialog = null
+            }
+            onDismiss?.invoke()
+        }
+        return try {
+            dialog.show()
+            dialog
+        } catch (_: Exception) {
+            if (activeDialog === dialog) {
+                activeDialog = null
+            }
+            null
+        }
+    }
 
     fun showDuplicateConfirmDialog(
         existingFile: File,
         onRedownload: () -> Unit,
         onPlayOffline: () -> Unit
     ) {
-        AlertDialog.Builder(context)
+        val builder = AlertDialog.Builder(context)
             .setTitle("Lagu Sudah Diunduh")
             .setMessage("File '${existingFile.name}' sudah ada di folder unduhan offline.\n\nApakah Anda ingin mengunduhnya ulang atau memutarnya sekarang?")
             .setPositiveButton("Unduh Ulang") { _, _ -> onRedownload() }
             .setNeutralButton("Putar Offline") { _, _ -> onPlayOffline() }
             .setNegativeButton("Batal", null)
-            .show()
+        showSafely(builder)
     }
 
     fun showSmartAutoDownloadDialog(
@@ -35,7 +105,7 @@ class AppDialogManager(private val context: Context) {
         onDismissed: () -> Unit = {}
     ) {
         val trackLabel = if (artist.isNotBlank()) "$artist - $title" else title
-        AlertDialog.Builder(context)
+        val builder = AlertDialog.Builder(context)
             .setTitle("Unduh untuk Mode Offline?")
             .setMessage(
                 "Kamu sudah memutar \"$trackLabel\" sebanyak $playCount kali.\n\n" +
@@ -44,8 +114,7 @@ class AppDialogManager(private val context: Context) {
             .setPositiveButton("Unduh Sekarang") { _, _ -> onDownloadNow() }
             .setNeutralButton("Nanti") { _, _ -> onLater() }
             .setNegativeButton("Jangan Ingatkan") { _, _ -> onNeverForTrack() }
-            .setOnDismissListener { onDismissed() }
-            .show()
+        showSafely(builder, onDismiss = onDismissed)
     }
 
     fun showOfflineFilesDialog(
@@ -57,12 +126,12 @@ class AppDialogManager(private val context: Context) {
         onOpenFolder: () -> Unit
     ) {
         if (files.isEmpty()) {
-            AlertDialog.Builder(context)
+            val emptyBuilder = AlertDialog.Builder(context)
                 .setTitle("Lagu Offline (0)")
                 .setMessage("Belum ada file lagu yang diunduh.\n\nLokasi penyimpanan:\n$storagePath")
                 .setPositiveButton("Buka Folder") { _, _ -> onOpenFolder() }
                 .setNegativeButton("Tutup", null)
-                .show()
+            showSafely(emptyBuilder)
             return
         }
 
@@ -71,7 +140,7 @@ class AppDialogManager(private val context: Context) {
             "${index + 1}. ${file.nameWithoutExtension}$lyricBadge (${FormatUtils.formatFileSizeMb(file.length())})"
         }.toTypedArray()
 
-        AlertDialog.Builder(context)
+        val builder = AlertDialog.Builder(context)
             .setTitle("Lagu Offline (${files.size})")
             .setItems(names) { _, which ->
                 onSelectFileIndex(which)
@@ -79,7 +148,7 @@ class AppDialogManager(private val context: Context) {
             .setPositiveButton("Hapus Banyak") { _, _ -> onBatchDeleteClicked() }
             .setNeutralButton("Buka Folder") { _, _ -> onOpenFolder() }
             .setNegativeButton("Tutup", null)
-            .show()
+        showSafely(builder)
     }
 
     fun showBatchDeleteDialog(
@@ -97,8 +166,12 @@ class AppDialogManager(private val context: Context) {
 
         val dialog = AlertDialog.Builder(context)
             .setTitle("Pilih Lagu untuk Dihapus")
-            .setMultiChoiceItems(labels, checked) { _, which, isChecked ->
+            .setMultiChoiceItems(labels, checked) { dialogInterface, which, isChecked ->
                 checked[which] = isChecked
+                val selectedCount = checked.count { it }
+                (dialogInterface as? AlertDialog)
+                    ?.getButton(AlertDialog.BUTTON_NEUTRAL)
+                    ?.text = if (selectedCount == files.size) "Batal Pilih Semua" else "Pilih Semua"
             }
             .setPositiveButton("Hapus Terpilih", null)
             .setNeutralButton("Pilih Semua", null)
@@ -127,7 +200,7 @@ class AppDialogManager(private val context: Context) {
                     return@setOnClickListener
                 }
                 dialog.dismiss()
-                AlertDialog.Builder(context)
+                val confirmBuilder = AlertDialog.Builder(context)
                     .setTitle("Hapus ${selectedFiles.size} Lagu?")
                     .setMessage(
                         "Apakah Anda yakin ingin menghapus ${selectedFiles.size} lagu terpilih " +
@@ -137,11 +210,11 @@ class AppDialogManager(private val context: Context) {
                         onConfirmBatchDelete(selectedFiles)
                     }
                     .setNegativeButton("Batal", null)
-                    .show()
+                showSafely(confirmBuilder)
             }
         }
 
-        dialog.show()
+        showDialogSafely(dialog)
     }
 
     fun showFileActionDialog(
@@ -166,7 +239,7 @@ class AppDialogManager(private val context: Context) {
             lyricsOption,
             "Hapus Lagu (Beserta Lirik & Sampul)"
         )
-        AlertDialog.Builder(context)
+        val builder = AlertDialog.Builder(context)
             .setTitle(file.nameWithoutExtension)
             .setItems(options) { _, which ->
                 when (which) {
@@ -178,11 +251,11 @@ class AppDialogManager(private val context: Context) {
                 }
             }
             .setNegativeButton("Batal", null)
-            .show()
+        showSafely(builder)
     }
 
     fun showClearListeningHistoryDialog(onConfirmClear: () -> Unit) {
-        AlertDialog.Builder(context)
+        val builder = AlertDialog.Builder(context)
             .setTitle("Reset Riwayat Putaran?")
             .setMessage(
                 "Top 5 lagu, top artis, dan total waktu dengar lokal akan dikosongkan. " +
@@ -190,19 +263,19 @@ class AppDialogManager(private val context: Context) {
             )
             .setPositiveButton("Reset") { _, _ -> onConfirmClear() }
             .setNegativeButton("Batal", null)
-            .show()
+        showSafely(builder)
     }
 
     fun showDeleteConfirmDialog(
         file: File,
         onConfirmDelete: () -> Unit
     ) {
-        AlertDialog.Builder(context)
+        val builder = AlertDialog.Builder(context)
             .setTitle("Hapus Lagu?")
             .setMessage("Apakah Anda yakin ingin menghapus '${file.name}' beserta file lirik (.lrc) dan sampul pendampingnya?")
             .setPositiveButton("Hapus") { _, _ -> onConfirmDelete() }
             .setNegativeButton("Batal", null)
-            .show()
+        showSafely(builder)
     }
 
     fun showSleepTimerDialog(
@@ -236,7 +309,7 @@ class AppDialogManager(private val context: Context) {
             }
         }
 
-        builder.show()
+        showSafely(builder)
     }
 
     private fun showCustomSleepTimerInputDialog(onSelectMinutes: (Int) -> Unit) {
@@ -255,7 +328,7 @@ class AppDialogManager(private val context: Context) {
             addView(input)
         }
 
-        AlertDialog.Builder(context)
+        val builder = AlertDialog.Builder(context)
             .setTitle("Custom Sleep Timer")
             .setMessage("Masukkan durasi waktu tidur (dalam menit):")
             .setView(container)
@@ -268,6 +341,6 @@ class AppDialogManager(private val context: Context) {
                 }
             }
             .setNegativeButton("Batal", null)
-            .show()
+        showSafely(builder)
     }
 }

@@ -25,6 +25,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -60,8 +61,11 @@ import com.bagas39.ytmusic2.audiofx.EqualizerPreset
 import com.bagas39.ytmusic2.player.AudioQuality
 import com.bagas39.ytmusic2.stats.ListeningStatsFormatter
 import com.bagas39.ytmusic2.stats.ListeningStatsSummary
+import com.bagas39.ytmusic2.stats.StatsTimeWindow
 import com.bagas39.ytmusic2.ui.theme.YtmPalette
 import com.bagas39.ytmusic2.util.FormatUtils
+import kotlin.coroutines.cancellation.CancellationException
+import kotlin.math.abs
 import kotlinx.coroutines.delay
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -80,52 +84,78 @@ fun ControlMenuSheet(
     onAudioQualitySelected: (AudioQuality) -> Unit
 ) {
     var isRendered by remember { mutableStateOf(visible) }
+    var pendingAction by remember { mutableStateOf<(() -> Unit)?>(null) }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val closeFocusRequester = remember { FocusRequester() }
 
     LaunchedEffect(visible) {
         if (visible) {
+            pendingAction = null
             isRendered = true
+            if (!sheetState.isVisible || sheetState.targetValue == SheetValue.Hidden) {
+                try {
+                    sheetState.show()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {}
+            }
         } else if (isRendered) {
             try {
                 if (sheetState.isVisible) {
                     sheetState.hide()
                 }
-            } finally {
+                isRendered = false
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
                 isRendered = false
             }
         }
     }
 
-    LaunchedEffect(isRendered) {
-        if (isRendered) {
+    LaunchedEffect(visible, isRendered) {
+        if (visible && isRendered) {
             delay(150L)
             try {
                 closeFocusRequester.requestFocus()
             } catch (_: Exception) {}
+        } else if (!visible && !isRendered && pendingAction != null) {
+            val action = pendingAction
+            pendingAction = null
+            action?.invoke()
         }
     }
 
     if (!visible && !isRendered) return
 
+    val hasActiveEq = audioFxState.equalizerPreset != EqualizerPreset.FLAT &&
+        audioFxState.effectiveBandGainsDb.any { abs(it) > 0.05f }
     val fxSummary = buildList {
         add(audioFxState.speedPreset.displayName)
         if (audioFxState.clampedBassBoost > 0) add("Bass ${audioFxState.clampedBassBoost / 10}%")
-        if (audioFxState.equalizerPreset != EqualizerPreset.FLAT) add("EQ ${audioFxState.equalizerPreset.displayName}")
+        if (hasActiveEq) add("EQ ${audioFxState.equalizerPreset.displayName}")
         if (audioFxState.volumeNormalizerEnabled) add("Normalizer")
     }.joinToString(" · ")
+    val windowPrefix = if (wrappedSummary.window == StatsTimeWindow.ALL_TIME) {
+        "Semua waktu"
+    } else {
+        "7 hari"
+    }
     val wrappedSubtitle = when {
         wrappedSummary.totalPlays > 0 -> {
-            "7 hari: ${ListeningStatsFormatter.formatListenDuration(wrappedSummary.totalListenMs)} · ${wrappedSummary.totalPlays} putaran"
+            "$windowPrefix: ${ListeningStatsFormatter.formatListenDuration(wrappedSummary.totalListenMs)} · ${wrappedSummary.totalPlays} putaran"
         }
         wrappedSummary.allTimeTotalPlays > 0 -> {
-            "Total: ${ListeningStatsFormatter.formatListenDuration(wrappedSummary.allTimeTotalListenMs)} · ${wrappedSummary.allTimeTotalPlays} putaran"
+            "Semua waktu: ${ListeningStatsFormatter.formatListenDuration(wrappedSummary.allTimeTotalListenMs)} · ${wrappedSummary.allTimeTotalPlays} putaran"
         }
         else -> "Statistik dengar lokal dan Smart Auto-Download"
     }
     val isTimerActive = sleepTimerRemainingMs > 0L
+    val roundedTimerMs = (((sleepTimerRemainingMs + 999L) / 1000L) * 1000L)
+        .coerceIn(0L, Int.MAX_VALUE.toLong())
+        .toInt()
     val timerSummary = if (isTimerActive) {
-        "Aktif · Sisa ${FormatUtils.formatDuration(sleepTimerRemainingMs.toInt())}"
+        "Aktif · Sisa ${FormatUtils.formatDuration(roundedTimerMs)}"
     } else {
         "Nonaktif · Atur otomatis berhenti"
     }
@@ -174,7 +204,7 @@ fun ControlMenuSheet(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 10.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
@@ -237,8 +267,8 @@ fun ControlMenuSheet(
                         isHighlighted = false,
                         contentDescriptionText = "Buka Mode Ambient dan Mobil layar penuh AMOLED",
                         onClick = {
+                            pendingAction = onOpenAmbientMode
                             onDismiss()
-                            onOpenAmbientMode()
                         }
                     )
 
@@ -248,8 +278,8 @@ fun ControlMenuSheet(
                         isHighlighted = audioFxState.isAnyEffectActive,
                         contentDescriptionText = "Buka Audio FX Studio, status saat ini $fxSummary",
                         onClick = {
+                            pendingAction = onOpenAudioFx
                             onDismiss()
-                            onOpenAudioFx()
                         }
                     )
 
@@ -259,8 +289,8 @@ fun ControlMenuSheet(
                         isHighlighted = false,
                         contentDescriptionText = "Buka Music Wrapped, $wrappedSubtitle",
                         onClick = {
+                            pendingAction = onOpenWrapped
                             onDismiss()
-                            onOpenWrapped()
                         }
                     )
 
@@ -270,8 +300,8 @@ fun ControlMenuSheet(
                         isHighlighted = isTimerActive,
                         contentDescriptionText = "Atur Sleep Timer, status saat ini $timerSummary",
                         onClick = {
+                            pendingAction = onOpenSleepTimer
                             onDismiss()
-                            onOpenSleepTimer()
                         }
                     )
 

@@ -2,6 +2,7 @@ package com.bagas39.ytmusic2.util
 
 import org.junit.Assert.assertEquals
 import org.junit.Test
+import java.util.Locale
 
 class FormatUtilsTest {
 
@@ -30,5 +31,30 @@ class FormatUtilsTest {
         val formatted = FormatUtils.formatFileSizeMb(bytes)
         // Format could use comma or period depending on locale, verify MB is present
         assert(formatted.contains("5") && formatted.endsWith("MB"))
+    }
+
+    @Test
+    fun testFormatDurationLongBoundsAndZero() {
+        assertEquals("00:00", FormatUtils.formatDuration(-500L))
+        assertEquals("00:00", FormatUtils.formatDuration(0L))
+        assertEquals("600:00:00", FormatUtils.formatDuration(25L * 24 * 3600 * 1000))
+    }
+
+    @Test
+    fun testFormatFileSizeMbNegativeClamped() {
+        assertEquals("0.0 MB", FormatUtils.formatFileSizeMb(-1024L))
+    }
+
+    @Test
+    fun testFormattingUsesLocaleUsUnderNonLatinLocale() {
+        val previous = Locale.getDefault()
+        try {
+            Locale.setDefault(Locale.forLanguageTag("ar-EG"))
+            assertEquals("01:05", FormatUtils.formatDuration(65_000L))
+            assertEquals("1:05:09", FormatUtils.formatDuration((3600L + 309L) * 1000L))
+            assertEquals("1.5 MB", FormatUtils.formatFileSizeMb((1.5 * 1024 * 1024).toLong()))
+        } finally {
+            Locale.setDefault(previous)
+        }
     }
 }

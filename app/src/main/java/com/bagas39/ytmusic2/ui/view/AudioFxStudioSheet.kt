@@ -2,6 +2,7 @@ package com.bagas39.ytmusic2.ui.view
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -28,6 +29,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
@@ -38,6 +40,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -52,10 +55,14 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -67,6 +74,8 @@ import com.bagas39.ytmusic2.audiofx.EqualizerPreset
 import com.bagas39.ytmusic2.audiofx.SpeedPreset
 import com.bagas39.ytmusic2.ui.theme.YtmPalette
 import java.util.Locale
+import kotlin.coroutines.cancellation.CancellationException
+import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 
@@ -90,19 +99,29 @@ fun AudioFxStudioSheet(
     LaunchedEffect(visible) {
         if (visible) {
             isRendered = true
+            if (!sheetState.isVisible || sheetState.targetValue == SheetValue.Hidden) {
+                try {
+                    sheetState.show()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {}
+            }
         } else if (isRendered) {
             try {
                 if (sheetState.isVisible) {
                     sheetState.hide()
                 }
-            } finally {
+                isRendered = false
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
                 isRendered = false
             }
         }
     }
 
-    LaunchedEffect(isRendered) {
-        if (isRendered) {
+    LaunchedEffect(visible, isRendered) {
+        if (visible && isRendered) {
             delay(150L)
             try {
                 closeFocusRequester.requestFocus()
@@ -209,10 +228,12 @@ private fun AudioFxHeader(
     onResetAll: () -> Unit,
     onDismiss: () -> Unit
 ) {
+    val hasActiveEq = state.equalizerPreset != EqualizerPreset.FLAT &&
+        state.effectiveBandGainsDb.any { abs(it) > 0.05f }
     val summaryParts = buildList {
         add(state.speedPreset.displayName)
         if (state.clampedBassBoost > 0) add("Bass ${state.clampedBassBoost / 10}%")
-        if (state.equalizerPreset != EqualizerPreset.FLAT) add("EQ ${state.equalizerPreset.displayName}")
+        if (hasActiveEq) add("EQ ${state.equalizerPreset.displayName}")
         if (state.volumeNormalizerEnabled) add("Normalizer aktif")
     }
 
@@ -437,25 +458,69 @@ private fun BassAndNormalizerCard(
                     )
                 }
 
-                Slider(
-                    value = state.clampedBassBoost.toFloat(),
-                    onValueChange = { raw ->
-                        val snapped = ((raw / 50f).roundToInt() * 50).coerceIn(0, AudioFxState.MAX_BASS_BOOST)
-                        onBassBoostChanged(snapped)
-                    },
-                    valueRange = 0f..AudioFxState.MAX_BASS_BOOST.toFloat(),
-                    steps = 19,
-                    colors = SliderDefaults.colors(
-                        thumbColor = YtmPalette.ActiveBorder,
-                        activeTrackColor = YtmPalette.CrimsonPrimary,
-                        inactiveTrackColor = YtmPalette.ControlSurface,
-                        activeTickColor = Color.Transparent,
-                        inactiveTickColor = Color.Transparent
-                    ),
+                var isBassFocused by remember { mutableStateOf(false) }
+                var lastDispatchedBass by remember(state.clampedBassBoost) {
+                    mutableIntStateOf(state.clampedBassBoost)
+                }
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .semantics { contentDescription = "Pengatur Bass Boost, saat ini $bassPercent persen" }
-                )
+                        .then(
+                            if (isBassFocused) {
+                                Modifier.border(1.5.dp, YtmPalette.FocusRing, RoundedCornerShape(10.dp))
+                            } else {
+                                Modifier
+                            }
+                        )
+                ) {
+                    Slider(
+                        value = state.clampedBassBoost.toFloat(),
+                        onValueChange = { raw ->
+                            val snapped = ((raw / 50f).roundToInt() * 50).coerceIn(0, AudioFxState.MAX_BASS_BOOST)
+                            if (snapped != lastDispatchedBass) {
+                                lastDispatchedBass = snapped
+                                onBassBoostChanged(snapped)
+                            }
+                        },
+                        valueRange = 0f..AudioFxState.MAX_BASS_BOOST.toFloat(),
+                        steps = 19,
+                        colors = SliderDefaults.colors(
+                            thumbColor = YtmPalette.ActiveBorder,
+                            activeTrackColor = YtmPalette.CrimsonPrimary,
+                            inactiveTrackColor = YtmPalette.ControlSurface,
+                            activeTickColor = Color.Transparent,
+                            inactiveTickColor = Color.Transparent
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .onFocusChanged { isBassFocused = it.hasFocus }
+                            .onPreviewKeyEvent { keyEvent ->
+                                if (keyEvent.type != KeyEventType.KeyDown) {
+                                    return@onPreviewKeyEvent false
+                                }
+                                when (keyEvent.key) {
+                                    Key.DirectionLeft -> {
+                                        val next = (lastDispatchedBass - 50).coerceAtLeast(0)
+                                        if (next != lastDispatchedBass) {
+                                            lastDispatchedBass = next
+                                            onBassBoostChanged(next)
+                                        }
+                                        true
+                                    }
+                                    Key.DirectionRight -> {
+                                        val next = (lastDispatchedBass + 50).coerceAtMost(AudioFxState.MAX_BASS_BOOST)
+                                        if (next != lastDispatchedBass) {
+                                            lastDispatchedBass = next
+                                            onBassBoostChanged(next)
+                                        }
+                                        true
+                                    }
+                                    else -> false
+                                }
+                            }
+                            .semantics { contentDescription = "Pengatur Bass Boost, saat ini $bassPercent persen" }
+                    )
+                }
             }
 
             HorizontalDivider(thickness = 1.dp, color = YtmPalette.SubtleDivider)
@@ -471,6 +536,8 @@ private fun BassAndNormalizerCard(
                     .heightIn(min = 48.dp)
                     .onFocusChanged { isSwitchRowFocused = it.hasFocus }
                     .semantics(mergeDescendants = true) {
+                        role = Role.Switch
+                        toggleableState = ToggleableState(state.volumeNormalizerEnabled)
                         selected = state.volumeNormalizerEnabled
                         contentDescription = if (state.volumeNormalizerEnabled) {
                             "Volume Normalizer aktif, ketuk untuk mematikan"
@@ -502,7 +569,7 @@ private fun BassAndNormalizerCard(
                     }
                     Switch(
                         checked = state.volumeNormalizerEnabled,
-                        onCheckedChange = onVolumeNormalizerToggled,
+                        onCheckedChange = null,
                         colors = SwitchDefaults.colors(
                             checkedThumbColor = Color.White,
                             checkedTrackColor = YtmPalette.CrimsonPrimary,
@@ -526,6 +593,13 @@ private fun EqualizerCard(
 ) {
     val bandLabels = listOf("60 Hz", "230 Hz", "910 Hz", "3.6 kHz", "14 kHz")
     val gains = state.effectiveBandGainsDb
+    val hasActiveEq = state.equalizerPreset != EqualizerPreset.FLAT &&
+        gains.any { abs(it) > 0.05f }
+    val eqBadgeLabel = if (hasActiveEq) {
+        state.equalizerPreset.displayName
+    } else {
+        EqualizerPreset.FLAT.displayName
+    }
 
     Surface(
         shape = RoundedCornerShape(14.dp),
@@ -551,8 +625,8 @@ private fun EqualizerCard(
                     fontWeight = FontWeight.SemiBold
                 )
                 Text(
-                    text = state.equalizerPreset.displayName,
-                    color = if (state.equalizerPreset != EqualizerPreset.FLAT) {
+                    text = eqBadgeLabel,
+                    color = if (hasActiveEq) {
                         YtmPalette.AccentText
                     } else {
                         YtmPalette.TextMuted
@@ -569,7 +643,11 @@ private fun EqualizerCard(
                 EqualizerPreset.entries
                     .filter { it != EqualizerPreset.CUSTOM }
                     .forEach { preset ->
-                        val isSelected = state.equalizerPreset == preset
+                        val isSelected = if (hasActiveEq) {
+                            state.equalizerPreset == preset
+                        } else {
+                            preset == EqualizerPreset.FLAT
+                        }
                         var isFocused by remember { mutableStateOf(false) }
                         val borderColor = when {
                             isFocused -> YtmPalette.FocusRing
@@ -613,6 +691,10 @@ private fun EqualizerCard(
                     val gainDb = gains.getOrElse(index) { 0f }
                     val roundedDb = gainDb.roundToInt()
                     val gainText = if (roundedDb > 0) "+$roundedDb dB" else "$roundedDb dB"
+                    var isBandFocused by remember(index) { mutableStateOf(false) }
+                    var lastDispatchedDb by remember(index, roundedDb) { mutableIntStateOf(roundedDb) }
+                    val minEqDb = AudioFxState.MIN_EQ_DB.roundToInt()
+                    val maxEqDb = AudioFxState.MAX_EQ_DB.roundToInt()
 
                     Row(
                         modifier = Modifier
@@ -630,19 +712,31 @@ private fun EqualizerCard(
                         )
 
                         Box(
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier
+                                .weight(1f)
+                                .then(
+                                    if (isBandFocused) {
+                                        Modifier.border(1.5.dp, YtmPalette.FocusRing, RoundedCornerShape(10.dp))
+                                    } else {
+                                        Modifier
+                                    }
+                                ),
                             contentAlignment = Alignment.Center
                         ) {
                             Box(
                                 modifier = Modifier
                                     .width(2.dp)
-                                    .height(10.dp)
-                                    .background(YtmPalette.ControlBorder)
+                                    .height(28.dp)
+                                    .background(YtmPalette.TextMutedOnControl)
                             )
                             Slider(
                                 value = gainDb,
                                 onValueChange = { raw ->
-                                    onEqualizerBandChanged(index, raw.roundToInt().toFloat())
+                                    val snappedDb = raw.roundToInt().coerceIn(minEqDb, maxEqDb)
+                                    if (snappedDb != lastDispatchedDb) {
+                                        lastDispatchedDb = snappedDb
+                                        onEqualizerBandChanged(index, snappedDb.toFloat())
+                                    }
                                 },
                                 valueRange = AudioFxState.MIN_EQ_DB..AudioFxState.MAX_EQ_DB,
                                 steps = 23,
@@ -655,6 +749,31 @@ private fun EqualizerCard(
                                 ),
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .onFocusChanged { isBandFocused = it.hasFocus }
+                                    .onPreviewKeyEvent { keyEvent ->
+                                        if (keyEvent.type != KeyEventType.KeyDown) {
+                                            return@onPreviewKeyEvent false
+                                        }
+                                        when (keyEvent.key) {
+                                            Key.DirectionLeft -> {
+                                                val nextDb = (lastDispatchedDb - 1).coerceAtLeast(minEqDb)
+                                                if (nextDb != lastDispatchedDb) {
+                                                    lastDispatchedDb = nextDb
+                                                    onEqualizerBandChanged(index, nextDb.toFloat())
+                                                }
+                                                true
+                                            }
+                                            Key.DirectionRight -> {
+                                                val nextDb = (lastDispatchedDb + 1).coerceAtMost(maxEqDb)
+                                                if (nextDb != lastDispatchedDb) {
+                                                    lastDispatchedDb = nextDb
+                                                    onEqualizerBandChanged(index, nextDb.toFloat())
+                                                }
+                                                true
+                                            }
+                                            else -> false
+                                        }
+                                    }
                                     .semantics {
                                         contentDescription = "Equalizer $freqLabel, saat ini $gainText"
                                     }

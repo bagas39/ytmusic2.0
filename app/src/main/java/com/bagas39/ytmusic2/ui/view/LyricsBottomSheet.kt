@@ -46,6 +46,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
@@ -56,9 +57,10 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -88,9 +90,9 @@ import com.bagas39.ytmusic2.lyrics.LyricLine
 import com.bagas39.ytmusic2.lyrics.LyricsResult
 import com.bagas39.ytmusic2.ui.theme.YtmPalette
 import com.bagas39.ytmusic2.util.FormatUtils
+import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.launch
 
 sealed interface LyricsUiState {
     data object Idle : LyricsUiState
@@ -156,20 +158,31 @@ fun KaraokeLyricsBottomSheet(
     LaunchedEffect(visible) {
         if (visible) {
             isRendered = true
+            if (!sheetState.isVisible || sheetState.targetValue == SheetValue.Hidden) {
+                try {
+                    sheetState.show()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {}
+            }
         } else if (isRendered) {
             try {
                 if (sheetState.isVisible) {
                     sheetState.hide()
                 }
-            } finally {
+                isRendered = false
+                isManualSearchOpen = false
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
                 isRendered = false
                 isManualSearchOpen = false
             }
         }
     }
 
-    LaunchedEffect(isRendered) {
-        if (isRendered) {
+    LaunchedEffect(visible, isRendered) {
+        if (visible && isRendered) {
             delay(150L)
             try {
                 headerFocusRequester.requestFocus()
@@ -286,6 +299,7 @@ fun KaraokeLyricsBottomSheet(
 
                 if (!isManualSearchOpen && (trackTitle.isNotBlank() || durationMs > 0L)) {
                     LyricsPlaybackFooter(
+                        trackKey = "$trackTitle|$trackArtist",
                         currentPositionMs = currentPositionMs,
                         durationMs = durationMs,
                         isPlaying = isPlaying,
@@ -426,8 +440,8 @@ private fun ManualLyricsSearchForm(
     onSubmit: (title: String, artist: String) -> Unit,
     onCancel: () -> Unit
 ) {
-    var titleQuery by remember { mutableStateOf(initialTitle) }
-    var artistQuery by remember { mutableStateOf(initialArtist) }
+    var titleQuery by remember(initialTitle, initialArtist) { mutableStateOf(initialTitle) }
+    var artistQuery by remember(initialTitle, initialArtist) { mutableStateOf(initialArtist) }
 
     val fieldColors = OutlinedTextFieldDefaults.colors(
         focusedTextColor = LyricsPalette.TextPrimary,
@@ -508,7 +522,6 @@ private fun LyricsSyncedContent(
     onSeekTo: (Long) -> Unit
 ) {
     val listState = rememberLazyListState()
-    val coroutineScope = rememberCoroutineScope()
 
     val activeIndex by remember(result.lines, currentPositionMs) {
         derivedStateOf {
@@ -521,12 +534,22 @@ private fun LyricsSyncedContent(
     }
 
     var isAutoScrollPaused by remember(result) { mutableStateOf(false) }
-    var focusedLineIndex by remember(result) { mutableStateOf(-1) }
+    var followRequestSeq by remember(result) { mutableIntStateOf(0) }
+    var userInteractionSeq by remember(result) { mutableIntStateOf(0) }
     var isProgrammaticScroll by remember(result) { mutableStateOf(false) }
+    var programmaticScrollToken by remember(result) { mutableLongStateOf(0L) }
 
     LaunchedEffect(result) {
         if (activeIndex < 0) {
-            listState.scrollToItem(0)
+            val token = ++programmaticScrollToken
+            isProgrammaticScroll = true
+            try {
+                listState.scrollToItem(0)
+            } finally {
+                if (programmaticScrollToken == token) {
+                    isProgrammaticScroll = false
+                }
+            }
         }
     }
 
@@ -534,21 +557,23 @@ private fun LyricsSyncedContent(
     LaunchedEffect(listState.isScrollInProgress, isProgrammaticScroll) {
         if (listState.isScrollInProgress && !isProgrammaticScroll) {
             isAutoScrollPaused = true
+            userInteractionSeq += 1
         }
     }
 
-    LaunchedEffect(isAutoScrollPaused, focusedLineIndex) {
-        if (isAutoScrollPaused && focusedLineIndex < 0) {
+    LaunchedEffect(isAutoScrollPaused, userInteractionSeq, listState.isScrollInProgress) {
+        if (isAutoScrollPaused && !listState.isScrollInProgress) {
             delay(4000L)
             isAutoScrollPaused = false
         }
     }
 
-    LaunchedEffect(activeIndex, isAutoScrollPaused, focusedLineIndex, result) {
-        if (result.isSynced && activeIndex >= 0 && !isAutoScrollPaused && focusedLineIndex < 0) {
+    LaunchedEffect(activeIndex, isAutoScrollPaused, followRequestSeq, result) {
+        if (result.isSynced && activeIndex >= 0 && !isAutoScrollPaused) {
             val viewportHeight = listState.layoutInfo.viewportSize.height.takeIf { it > 0 }
                 ?: snapshotFlow { listState.layoutInfo.viewportSize.height }.first { it > 0 }
             val upperThirdOffset = -(viewportHeight / 4)
+            val token = ++programmaticScrollToken
             isProgrammaticScroll = true
             try {
                 listState.animateScrollToItem(
@@ -556,7 +581,9 @@ private fun LyricsSyncedContent(
                     scrollOffset = upperThirdOffset
                 )
             } finally {
-                isProgrammaticScroll = false
+                if (programmaticScrollToken == token) {
+                    isProgrammaticScroll = false
+                }
             }
         }
     }
@@ -591,7 +618,24 @@ private fun LyricsSyncedContent(
                     bottom = 76.dp
                 ),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
-                modifier = Modifier.fillMaxSize()
+                modifier = Modifier
+                    .fillMaxSize()
+                    .onPreviewKeyEvent { keyEvent ->
+                        if (
+                            result.isSynced &&
+                            keyEvent.type == KeyEventType.KeyDown &&
+                            (
+                                keyEvent.key == Key.DirectionUp ||
+                                    keyEvent.key == Key.DirectionDown ||
+                                    keyEvent.key == Key.PageUp ||
+                                    keyEvent.key == Key.PageDown
+                                )
+                        ) {
+                            isAutoScrollPaused = true
+                            userInteractionSeq += 1
+                        }
+                        false
+                    }
             ) {
                 itemsIndexed(
                     items = result.lines,
@@ -605,20 +649,16 @@ private fun LyricsSyncedContent(
                         isActive = isActive,
                         isPast = isPast,
                         onFocusChanged = { hasFocus ->
-                            // Jeda auto-scroll saat D-Pad menjelajahi baris agar baris terfokus tidak terbuang keluar layar
-                            if (hasFocus) {
-                                focusedLineIndex = index
-                                if (result.isSynced) {
-                                    isAutoScrollPaused = true
-                                }
-                            } else if (focusedLineIndex == index) {
-                                focusedLineIndex = -1
+                            // Ignore focus transfers triggered while programmatic auto-scroll runs.
+                            if (hasFocus && result.isSynced && !isProgrammaticScroll) {
+                                isAutoScrollPaused = true
+                                userInteractionSeq += 1
                             }
                         },
                         onClick = {
                             if (result.isSynced && line.timeMs >= 0L) {
-                                focusedLineIndex = -1
                                 isAutoScrollPaused = false
+                                followRequestSeq += 1
                                 onSeekTo(line.timeMs)
                             }
                         }
@@ -630,18 +670,8 @@ private fun LyricsSyncedContent(
                 var isFollowFocused by remember { mutableStateOf(false) }
                 Button(
                     onClick = {
-                        focusedLineIndex = -1
                         isAutoScrollPaused = false
-                        coroutineScope.launch {
-                            val viewportHeight = listState.layoutInfo.viewportSize.height
-                            val upperThirdOffset = if (viewportHeight > 0) -(viewportHeight / 4) else 0
-                            isProgrammaticScroll = true
-                            try {
-                                listState.animateScrollToItem(activeIndex, upperThirdOffset)
-                            } finally {
-                                isProgrammaticScroll = false
-                            }
-                        }
+                        followRequestSeq += 1
                     },
                     shape = RoundedCornerShape(22.dp),
                     border = if (isFollowFocused) BorderStroke(1.5.dp, LyricsPalette.FocusRing) else null,
@@ -940,6 +970,7 @@ private fun LyricsNotFoundState(
 
 @Composable
 private fun LyricsPlaybackFooter(
+    trackKey: String,
     currentPositionMs: Long,
     durationMs: Long,
     isPlaying: Boolean,
@@ -948,11 +979,18 @@ private fun LyricsPlaybackFooter(
     onPlayPause: () -> Unit,
     onNext: () -> Unit
 ) {
-    var isDragging by remember { mutableStateOf(false) }
-    var dragValueMs by remember { mutableFloatStateOf(0f) }
+    val safeDurationLong = durationMs.coerceAtLeast(1000L)
+    var isDragging by remember(trackKey, durationMs) { mutableStateOf(false) }
+    var dragValueMs by remember(trackKey, durationMs) {
+        mutableFloatStateOf(currentPositionMs.coerceIn(0L, safeDurationLong).toFloat())
+    }
 
-    val safeDuration = durationMs.coerceAtLeast(1000L).toFloat()
-    val shownPosMs = if (isDragging) dragValueMs.toLong() else currentPositionMs.coerceIn(0L, safeDuration.toLong())
+    val safeDuration = safeDurationLong.toFloat()
+    val shownPosMs = if (isDragging) {
+        dragValueMs.toLong().coerceIn(0L, safeDurationLong)
+    } else {
+        currentPositionMs.coerceIn(0L, safeDurationLong)
+    }
 
     Surface(
         color = LyricsPalette.HeaderSurface,
@@ -982,10 +1020,10 @@ private fun LyricsPlaybackFooter(
                         value = shownPosMs.toFloat().coerceIn(0f, safeDuration),
                         onValueChange = { newVal ->
                             isDragging = true
-                            dragValueMs = newVal
+                            dragValueMs = newVal.coerceIn(0f, safeDuration)
                         },
                         onValueChangeFinished = {
-                            val targetMs = dragValueMs.toLong()
+                            val targetMs = dragValueMs.toLong().coerceIn(0L, durationMs.coerceAtLeast(0L))
                             isDragging = false
                             onSeekTo(targetMs)
                         },

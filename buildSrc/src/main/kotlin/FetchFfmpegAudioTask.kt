@@ -2,7 +2,13 @@ import java.io.File
 import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import java.nio.channels.FileChannel
+import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import java.nio.file.StandardOpenOption
 import java.security.MessageDigest
+import java.util.concurrent.ConcurrentHashMap
 import java.util.zip.ZipFile
 import org.gradle.api.DefaultTask
 import org.gradle.api.GradleException
@@ -24,6 +30,29 @@ object FfmpegAudioBundleExtractor {
         "libavformat.so",
         "libavutil.so"
     )
+
+    private val cachePublishLocks = ConcurrentHashMap<String, Any>()
+
+    private inline fun <T> withCacheLock(
+        cacheDir: File,
+        expected: String,
+        cachedZip: File,
+        block: () -> T
+    ): T {
+        val jvmLock = cachePublishLocks.computeIfAbsent(cachedZip.canonicalPath) { Any() }
+        synchronized(jvmLock) {
+            val lockFile = File(cacheDir, "$expected.zip.lock")
+            FileChannel.open(
+                lockFile.toPath(),
+                StandardOpenOption.CREATE,
+                StandardOpenOption.WRITE
+            ).use { channel ->
+                channel.lock().use {
+                    return block()
+                }
+            }
+        }
+    }
 
     fun sha256Hex(file: File): String {
         val digest = MessageDigest.getInstance("SHA-256")
@@ -61,45 +90,69 @@ object FfmpegAudioBundleExtractor {
 
         cacheDir.mkdirs()
         val cachedZip = File(cacheDir, "$expected.zip")
-        if (cachedZip.isFile && sha256Hex(cachedZip) == expected) {
+        val cachedValid = withCacheLock(cacheDir, expected, cachedZip) {
+            cachedZip.isFile && sha256Hex(cachedZip) == expected
+        }
+        if (cachedValid) {
             return cachedZip
         }
 
-        val tmpZip = File(cacheDir, "$expected.zip.tmp")
-        tmpZip.delete()
-        val conn = (URL(bundleUrl).openConnection() as HttpURLConnection).apply {
-            connectTimeout = 30_000
-            readTimeout = 120_000
-            instanceFollowRedirects = true
-        }
+        val tmpZip = File.createTempFile("$expected-", ".zip.tmp", cacheDir)
         try {
-            val code = conn.responseCode
-            if (code !in 200..299) {
-                throw GradleException("Failed to download FFmpeg bundle ($code) from $bundleUrl")
+            val conn = (URL(bundleUrl).openConnection() as HttpURLConnection).apply {
+                connectTimeout = 30_000
+                readTimeout = 120_000
+                instanceFollowRedirects = true
             }
-            conn.inputStream.use { input: InputStream ->
-                tmpZip.outputStream().use { out ->
-                    input.copyTo(out)
+            try {
+                val code = conn.responseCode
+                if (code !in 200..299) {
+                    throw GradleException("Failed to download FFmpeg bundle ($code) from $bundleUrl")
+                }
+                conn.inputStream.use { input: InputStream ->
+                    tmpZip.outputStream().use { out ->
+                        input.copyTo(out)
+                    }
+                }
+            } finally {
+                conn.disconnect()
+            }
+
+            val downloadedSha = sha256Hex(tmpZip)
+            if (downloadedSha != expected) {
+                throw GradleException(
+                    "Downloaded FFmpeg bundle SHA-256 mismatch from $bundleUrl: expected $expected, got $downloadedSha"
+                )
+            }
+
+            return withCacheLock(cacheDir, expected, cachedZip) {
+                if (cachedZip.isFile && sha256Hex(cachedZip) == expected) {
+                    cachedZip
+                } else {
+                    val tmpPath = tmpZip.toPath()
+                    val cachedPath = cachedZip.toPath()
+                    try {
+                        Files.move(
+                            tmpPath,
+                            cachedPath,
+                            StandardCopyOption.REPLACE_EXISTING,
+                            StandardCopyOption.ATOMIC_MOVE
+                        )
+                    } catch (_: AtomicMoveNotSupportedException) {
+                        Files.move(
+                            tmpPath,
+                            cachedPath,
+                            StandardCopyOption.REPLACE_EXISTING
+                        )
+                    }
+                    cachedZip
                 }
             }
         } finally {
-            conn.disconnect()
+            if (tmpZip.exists()) {
+                tmpZip.delete()
+            }
         }
-
-        val downloadedSha = sha256Hex(tmpZip)
-        if (downloadedSha != expected) {
-            tmpZip.delete()
-            throw GradleException(
-                "Downloaded FFmpeg bundle SHA-256 mismatch from $bundleUrl: expected $expected, got $downloadedSha"
-            )
-        }
-
-        cachedZip.delete()
-        if (!tmpZip.renameTo(cachedZip)) {
-            tmpZip.copyTo(cachedZip, overwrite = true)
-            tmpZip.delete()
-        }
-        return cachedZip
     }
 
     fun extractJniLibs(bundleZip: File, outputJniDir: File) {
