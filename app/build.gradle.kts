@@ -38,8 +38,8 @@ android {
         applicationId = "com.bagas39.ytmusic2"
         minSdk = 24
         targetSdk = 34
-        versionCode = 8
-        versionName = "1.3.2"
+        versionCode = 9
+        versionName = "1.3.3"
 
         if (!enableAbiSplits) {
             ndk {
