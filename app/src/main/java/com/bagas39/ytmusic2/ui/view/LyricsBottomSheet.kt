@@ -2,6 +2,7 @@ package com.bagas39.ytmusic2.ui.view
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -66,10 +67,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -156,6 +163,7 @@ fun KaraokeLyricsBottomSheet(
     var isManualSearchOpen by remember { mutableStateOf(false) }
     var manualSearchSessionId by remember { mutableIntStateOf(0) }
     val headerFocusRequester = remember { FocusRequester() }
+    val isTvMode = rememberIsAndroidTv()
 
     LaunchedEffect(visible) {
         if (visible) {
@@ -184,8 +192,8 @@ fun KaraokeLyricsBottomSheet(
         }
     }
 
-    LaunchedEffect(visible, isRendered) {
-        if (visible && isRendered) {
+    LaunchedEffect(visible, isRendered, isTvMode) {
+        if (visible && isRendered && isTvMode) {
             delay(150L)
             try {
                 headerFocusRequester.requestFocus()
@@ -308,6 +316,7 @@ fun KaraokeLyricsBottomSheet(
                             LyricsSyncedContent(
                                 result = uiState.result,
                                 currentPositionMs = currentPositionMs,
+                                isPlaying = isPlaying,
                                 onSeekTo = onSeekTo
                             )
                         }
@@ -552,8 +561,10 @@ private fun ManualLyricsSearchForm(
 private fun LyricsSyncedContent(
     result: LyricsResult,
     currentPositionMs: Long,
+    isPlaying: Boolean,
     onSeekTo: (Long) -> Unit
 ) {
+    val isTvMode = rememberIsAndroidTv()
     val listState = rememberLazyListState()
 
     val activeIndex by remember(result.lines, currentPositionMs) {
@@ -681,6 +692,7 @@ private fun LyricsSyncedContent(
                         isSynced = result.isSynced,
                         isActive = isActive,
                         isPast = isPast,
+                        isPlaying = isPlaying,
                         onFocusChanged = { hasFocus ->
                             // Ignore focus transfers triggered while programmatic auto-scroll runs.
                             if (hasFocus && result.isSynced && !isProgrammaticScroll) {
@@ -716,7 +728,7 @@ private fun LyricsSyncedContent(
                         .align(Alignment.BottomCenter)
                         .padding(bottom = 14.dp)
                         .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
-                        .onFocusChanged { isFollowFocused = it.hasFocus }
+                        .onFocusChanged { isFollowFocused = isTvMode && it.hasFocus }
                 ) {
                     Text(
                         text = "Ikuti Lirik Aktif",
@@ -735,15 +747,26 @@ private fun LyricLineItem(
     isSynced: Boolean,
     isActive: Boolean,
     isPast: Boolean,
+    isPlaying: Boolean,
     onFocusChanged: (Boolean) -> Unit,
     onClick: () -> Unit
 ) {
+    val isTvMode = rememberIsAndroidTv()
     var isFocused by remember { mutableStateOf(false) }
 
     val animatedBg by animateColorAsState(
         targetValue = if (isActive) LyricsPalette.ActiveLineBg else Color.Transparent,
         animationSpec = tween(durationMillis = 200),
         label = "lyricRowBg"
+    )
+    val glowAlpha by animateFloatAsState(
+        targetValue = when {
+            isActive && isPlaying -> 1f
+            isActive -> 0.45f
+            else -> 0f
+        },
+        animationSpec = tween(durationMillis = 320),
+        label = "lyricActiveGlow"
     )
 
     val borderStroke = when {
@@ -777,7 +800,7 @@ private fun LyricLineItem(
         .fillMaxWidth()
         .heightIn(min = 48.dp)
         .onFocusChanged { focusState ->
-            isFocused = focusState.hasFocus
+            isFocused = isTvMode && focusState.hasFocus
             onFocusChanged(focusState.hasFocus)
         }
         .then(
@@ -796,22 +819,50 @@ private fun LyricLineItem(
         )
 
     if (isInteractiveLine) {
-        Surface(
-            onClick = onClick,
-            shape = RoundedCornerShape(12.dp),
-            color = animatedBg,
-            border = borderStroke,
-            modifier = rowModifier
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .drawBehind {
+                    if (glowAlpha > 0.01f) {
+                        val baseCorner = 12.dp.toPx()
+                        val strokeWidthPx = 2.dp.toPx()
+                        val strokeStyle = Stroke(width = strokeWidthPx)
+                        val layers = listOf(
+                            1.5.dp.toPx() to 0.18f,
+                            3.dp.toPx() to 0.10f,
+                            5.dp.toPx() to 0.045f
+                        )
+                        layers.forEach { (spread, alpha) ->
+                            val corner = CornerRadius(baseCorner + spread, baseCorner + spread)
+                            drawRoundRect(
+                                color = LyricsPalette.CrimsonPrimary.copy(alpha = alpha * glowAlpha),
+                                topLeft = Offset(-spread, -spread),
+                                size = Size(size.width + spread * 2f, size.height + spread * 2f),
+                                cornerRadius = corner,
+                                style = strokeStyle
+                            )
+                        }
+                    }
+                }
         ) {
-            LyricLineContent(
-                timeLabel = timeLabel,
-                text = line.text,
-                isActive = isActive,
-                textColor = textColor,
-                textSize = textSize,
-                textLineHeight = textLineHeight,
-                textWeight = textWeight
-            )
+            Surface(
+                onClick = onClick,
+                shape = RoundedCornerShape(12.dp),
+                color = animatedBg,
+                border = borderStroke,
+                modifier = rowModifier
+            ) {
+                LyricLineContent(
+                    timeLabel = timeLabel,
+                    text = line.text,
+                    isActive = isActive,
+                    textColor = textColor,
+                    textSize = textSize,
+                    textLineHeight = textLineHeight,
+                    textWeight = textWeight,
+                    glowAlpha = glowAlpha
+                )
+            }
         }
     } else {
         Surface(
@@ -841,11 +892,26 @@ private fun LyricLineContent(
     textColor: Color,
     textSize: androidx.compose.ui.unit.TextUnit,
     textLineHeight: androidx.compose.ui.unit.TextUnit,
-    textWeight: FontWeight
+    textWeight: FontWeight,
+    glowAlpha: Float = 0f
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .drawBehind {
+                if (glowAlpha > 0.01f) {
+                    drawRect(
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                LyricsPalette.CrimsonPrimary.copy(alpha = 0.16f * glowAlpha),
+                                Color.Transparent
+                            ),
+                            center = center,
+                            radius = maxOf(size.width * 0.65f, size.height)
+                        )
+                    )
+                }
+            }
             .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -1083,7 +1149,7 @@ private fun LyricsPlaybackFooter(
                             ),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .onFocusChanged { isSeekFocused = it.hasFocus }
+                                .onFocusChanged { isSeekFocused = isTvMode && it.hasFocus }
                                 .onPreviewKeyEvent { keyEvent ->
                                     if (keyEvent.type != KeyEventType.KeyDown) {
                                         return@onPreviewKeyEvent false
@@ -1114,6 +1180,7 @@ private fun LyricsPlaybackFooter(
                 Spacer(modifier = Modifier.height(6.dp))
             }
 
+            val isPlayTvMode = rememberIsAndroidTv()
             var isPlayFocused by remember { mutableStateOf(false) }
 
             Row(
@@ -1134,7 +1201,7 @@ private fun LyricsPlaybackFooter(
                     modifier = Modifier
                         .weight(1.3f)
                         .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
-                        .onFocusChanged { isPlayFocused = it.hasFocus },
+                        .onFocusChanged { isPlayFocused = isPlayTvMode && it.hasFocus },
                     shape = RoundedCornerShape(12.dp),
                     border = if (isPlayFocused) BorderStroke(1.5.dp, LyricsPalette.FocusRing) else null,
                     colors = ButtonDefaults.buttonColors(
@@ -1173,6 +1240,7 @@ private fun LyricsFocusOutlinedButton(
     contentPadding: PaddingValues = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
     contentDescriptionText: String? = null
 ) {
+    val isTvMode = rememberIsAndroidTv()
     var isFocused by remember { mutableStateOf(false) }
     val borderColor = when {
         isFocused -> LyricsPalette.FocusRing
@@ -1184,7 +1252,7 @@ private fun LyricsFocusOutlinedButton(
         onClick = onClick,
         modifier = modifier
             .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
-            .onFocusChanged { isFocused = it.hasFocus }
+            .onFocusChanged { isFocused = isTvMode && it.hasFocus }
             .then(
                 if (contentDescriptionText != null) {
                     Modifier.semantics { contentDescription = contentDescriptionText }
@@ -1217,6 +1285,7 @@ private fun LyricsFocusPrimaryButton(
     enabled: Boolean = true,
     shape: RoundedCornerShape = RoundedCornerShape(10.dp)
 ) {
+    val isTvMode = rememberIsAndroidTv()
     var isFocused by remember { mutableStateOf(false) }
 
     Button(
@@ -1224,7 +1293,7 @@ private fun LyricsFocusPrimaryButton(
         enabled = enabled,
         modifier = modifier
             .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
-            .onFocusChanged { isFocused = it.hasFocus },
+            .onFocusChanged { isFocused = isTvMode && it.hasFocus },
         shape = shape,
         border = if (isFocused) BorderStroke(1.5.dp, LyricsPalette.FocusRing) else null,
         colors = ButtonDefaults.buttonColors(

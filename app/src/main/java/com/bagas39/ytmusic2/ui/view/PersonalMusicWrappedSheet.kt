@@ -81,6 +81,7 @@ fun PersonalMusicWrappedSheet(
     var isRendered by remember { mutableStateOf(visible) }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val closeFocusRequester = remember { FocusRequester() }
+    val isTvMode = rememberIsAndroidTv()
 
     LaunchedEffect(visible) {
         if (visible) {
@@ -107,8 +108,8 @@ fun PersonalMusicWrappedSheet(
         }
     }
 
-    LaunchedEffect(visible, isRendered) {
-        if (visible && isRendered) {
+    LaunchedEffect(visible, isRendered, isTvMode) {
+        if (visible && isRendered && isTvMode) {
             delay(150L)
             try {
                 closeFocusRequester.requestFocus()
@@ -189,7 +190,7 @@ fun PersonalMusicWrappedSheet(
                         modifier = Modifier
                             .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
                             .focusRequester(closeFocusRequester)
-                            .onFocusChanged { isCloseFocused = it.hasFocus }
+                            .onFocusChanged { isCloseFocused = isTvMode && it.hasFocus }
                             .semantics { contentDescription = "Tutup panel Music Wrapped" },
                         shape = RoundedCornerShape(10.dp),
                         border = BorderStroke(
@@ -249,7 +250,7 @@ fun PersonalMusicWrappedSheet(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .heightIn(min = 44.dp)
-                                .onFocusChanged { isResetFocused = it.hasFocus }
+                                .onFocusChanged { isResetFocused = isTvMode && it.hasFocus }
                                 .semantics {
                                     contentDescription = "Reset riwayat putaran lokal"
                                 },
@@ -282,6 +283,7 @@ private fun WrappedWindowSwitcher(
     selectedWindow: StatsTimeWindow,
     onSelectWindow: (StatsTimeWindow) -> Unit
 ) {
+    val isTvMode = rememberIsAndroidTv()
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -302,7 +304,7 @@ private fun WrappedWindowSwitcher(
                 modifier = Modifier
                     .weight(1f)
                     .heightIn(min = 44.dp)
-                    .onFocusChanged { isFocused = it.hasFocus }
+                    .onFocusChanged { isFocused = isTvMode && it.hasFocus }
                     .semantics(mergeDescendants = true) {
                         selected = isSelected
                         contentDescription = "Tampilkan statistik ${window.displayName}"
@@ -466,6 +468,7 @@ private fun WrappedEmptyStateCard(
     summary: ListeningStatsSummary,
     onSelectWindow: (StatsTimeWindow) -> Unit
 ) {
+    val isTvMode = rememberIsAndroidTv()
     val hasOlderHistory = summary.window == StatsTimeWindow.LAST_7_DAYS && summary.allTimeTotalPlays > 0
     Surface(
         shape = RoundedCornerShape(14.dp),
@@ -506,7 +509,7 @@ private fun WrappedEmptyStateCard(
                     modifier = Modifier
                         .padding(top = 2.dp)
                         .heightIn(min = 44.dp)
-                        .onFocusChanged { isFocused = it.hasFocus }
+                        .onFocusChanged { isFocused = isTvMode && it.hasFocus }
                         .semantics { contentDescription = "Pindah ke tab Semua Waktu" },
                     shape = RoundedCornerShape(10.dp),
                     border = BorderStroke(
@@ -752,6 +755,7 @@ private fun SmartAutoDownloadCard(
     threshold: Int,
     onSelectMode: (SmartAutoDownloadMode) -> Unit
 ) {
+    val isTvMode = rememberIsAndroidTv()
     Surface(
         shape = RoundedCornerShape(14.dp),
         color = YtmPalette.HeaderSurface,
@@ -805,7 +809,7 @@ private fun SmartAutoDownloadCard(
                         modifier = Modifier
                             .weight(1f)
                             .heightIn(min = 44.dp)
-                            .onFocusChanged { isChipFocused = it.hasFocus }
+                            .onFocusChanged { isChipFocused = isTvMode && it.hasFocus }
                             .semantics(mergeDescendants = true) {
                                 selected = isSelected
                                 contentDescription = "Mode Smart Auto-Download: ${mode.displayName}"

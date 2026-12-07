@@ -82,6 +82,7 @@ fun YtmShieldStatsSheet(
     var isRendered by remember { mutableStateOf(visible) }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val closeFocusRequester = remember { FocusRequester() }
+    val isTvMode = rememberIsAndroidTv()
 
     LaunchedEffect(visible) {
         if (visible) {
@@ -108,8 +109,8 @@ fun YtmShieldStatsSheet(
         }
     }
 
-    LaunchedEffect(visible, isRendered) {
-        if (visible && isRendered) {
+    LaunchedEffect(visible, isRendered, isTvMode) {
+        if (visible && isRendered && isTvMode) {
             delay(150L)
             try {
                 closeFocusRequester.requestFocus()
@@ -192,7 +193,7 @@ fun YtmShieldStatsSheet(
                         modifier = Modifier
                             .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
                             .focusRequester(closeFocusRequester)
-                            .onFocusChanged { isCloseFocused = it.hasFocus }
+                            .onFocusChanged { isCloseFocused = isTvMode && it.hasFocus }
                             .semantics { contentDescription = "Tutup panel YTM Shield" },
                         shape = RoundedCornerShape(10.dp),
                         border = BorderStroke(
@@ -351,7 +352,7 @@ fun YtmShieldStatsSheet(
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(min = 56.dp)
-                            .onFocusChanged { isSaverFocused = it.hasFocus }
+                            .onFocusChanged { isSaverFocused = isTvMode && it.hasFocus }
                             .semantics(mergeDescendants = true) {
                                 role = Role.Switch
                                 toggleableState = ToggleableState(dataSaverEnabled)

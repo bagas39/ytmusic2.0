@@ -370,7 +370,7 @@ class PlayerViewController(private val rootView: View) {
                                 }
                             }
                         }
-                        .onFocusChanged { isHandleFocused = it.hasFocus }
+                        .onFocusChanged { isHandleFocused = isTvMode && it.hasFocus }
                         .then(
                             if (isTvMode && isDockExpanded) {
                                 Modifier.focusProperties { canFocus = false }
@@ -463,7 +463,7 @@ class PlayerViewController(private val rootView: View) {
                                     .fillMaxWidth()
                                     .padding(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 2.dp)
                                     .heightIn(min = 44.dp)
-                                    .onFocusChanged { isSkipBannerFocused = it.hasFocus }
+                                    .onFocusChanged { isSkipBannerFocused = isTvMode && it.hasFocus }
                                     .semantics(mergeDescendants = true) {
                                         contentDescription = "$skipLabel, ketuk untuk statistik iklan"
                                     },
@@ -658,7 +658,7 @@ class PlayerViewController(private val rootView: View) {
                                                 modifier = Modifier
                                                     .fillMaxWidth()
                                                     .height(32.dp)
-                                                    .onFocusChanged { isSeekFocused = it.hasFocus }
+                                                    .onFocusChanged { isSeekFocused = isTvMode && it.hasFocus }
                                                     .onPreviewKeyEvent { keyEvent ->
                                                         if (keyEvent.type != KeyEventType.KeyDown) {
                                                             return@onPreviewKeyEvent false
@@ -724,7 +724,7 @@ class PlayerViewController(private val rootView: View) {
                                         modifier = Modifier
                                             .weight(1.35f)
                                             .height(46.dp)
-                                            .onFocusChanged { playFocused = it.hasFocus },
+                                            .onFocusChanged { playFocused = isTvMode && it.hasFocus },
                                         shape = RoundedCornerShape(14.dp),
                                         colors = ButtonDefaults.buttonColors(
                                             containerColor = YtmPalette.CrimsonPrimary,
@@ -772,7 +772,7 @@ class PlayerViewController(private val rootView: View) {
                                 DockQuickButton(
                                     label = "Lirik",
                                     icon = DockIconType.LYRICS,
-                                    isActive = lyricsSheetVisibleState,
+                                    isActive = false,
                                     contentDescription = "Buka panel lirik",
                                     modifier = Modifier.weight(1f),
                                     onClick = { onLyricsClicked?.invoke() }
@@ -790,7 +790,7 @@ class PlayerViewController(private val rootView: View) {
                                 DockQuickButton(
                                     label = "Menu",
                                     icon = DockIconType.MENU,
-                                    isActive = controlMenuSheetVisibleState || audioFxSheetVisibleState || wrappedSheetVisibleState,
+                                    isActive = false,
                                     hasIndicatorDot = hasActiveMenuSettings,
                                     contentDescription = "Buka menu pengaturan, Audio FX, Music Wrapped, kualitas audio, dan sleep timer",
                                     modifier = Modifier.weight(1f),
@@ -826,7 +826,7 @@ class PlayerViewController(private val rootView: View) {
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .heightIn(min = 28.dp)
-                                        .onFocusChanged { isStatusFocused = it.hasFocus }
+                                        .onFocusChanged { isStatusFocused = isTvMode && it.hasFocus }
                                         .semantics(mergeDescendants = true) {
                                             contentDescription = "$statsPrefix, ketuk untuk membuka YTM Shield dan Mode Audio Saja"
                                         }
@@ -868,6 +868,7 @@ class PlayerViewController(private val rootView: View) {
         modifier: Modifier = Modifier,
         onClick: () -> Unit
     ) {
+        val isTvMode = rememberIsAndroidTv()
         var isFocused by remember { mutableStateOf(false) }
         val bgColor = if (isActive) YtmPalette.ActiveTintBg else YtmPalette.ControlSurface
         val borderColor = when {
@@ -881,7 +882,7 @@ class PlayerViewController(private val rootView: View) {
             onClick = onClick,
             modifier = modifier
                 .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
-                .onFocusChanged { isFocused = it.hasFocus }
+                .onFocusChanged { isFocused = isTvMode && it.hasFocus }
                 .semantics(mergeDescendants = true) {
                     selected = isActive
                     this.contentDescription = contentDescription
@@ -911,11 +912,12 @@ class PlayerViewController(private val rootView: View) {
         modifier: Modifier = Modifier,
         onClick: () -> Unit
     ) {
+        val isTvMode = rememberIsAndroidTv()
         var isFocused by remember { mutableStateOf(false) }
         OutlinedButton(
             onClick = onClick,
             modifier = modifier
-                .onFocusChanged { isFocused = it.hasFocus }
+                .onFocusChanged { isFocused = isTvMode && it.hasFocus }
                 .semantics(mergeDescendants = true) {
                     this.contentDescription = contentDescription
                 },
@@ -1025,21 +1027,22 @@ class PlayerViewController(private val rootView: View) {
         contentDescription: String? = null,
         onClick: () -> Unit
     ) {
+        val isTvMode = rememberIsAndroidTv()
         var isFocused by remember { mutableStateOf(false) }
         val bgColor = if (isActive) YtmPalette.ActiveTintBg else YtmPalette.ControlSurface
         val borderColor = when {
             isFocused -> YtmPalette.FocusRing
-            isActive -> YtmPalette.ActiveBorder
+            isActive -> YtmPalette.CrimsonPrimary
             else -> YtmPalette.DockBorder
         }
-        val textColor = if (isActive) YtmPalette.AccentText else YtmPalette.TextPrimary
-        val iconColor = if (isActive) YtmPalette.ActiveBorder else YtmPalette.TextPrimary.copy(alpha = 0.85f)
+        val textColor = YtmPalette.TextPrimary
+        val iconColor = if (isActive) YtmPalette.CrimsonPrimary else YtmPalette.TextPrimary.copy(alpha = 0.85f)
 
         OutlinedButton(
             onClick = onClick,
             modifier = modifier
                 .height(42.dp)
-                .onFocusChanged { isFocused = it.hasFocus }
+                .onFocusChanged { isFocused = isTvMode && it.hasFocus }
                 .then(
                     if (contentDescription != null) {
                         Modifier.semantics(mergeDescendants = true) {
@@ -1228,18 +1231,20 @@ class PlayerViewController(private val rootView: View) {
         } else {
             ViewGroup.FOCUS_AFTER_DESCENDANTS
         }
-        if (visible) {
-            composeAmbientOverlay?.post {
-                if (ambientModeVisibleState) {
-                    composeAmbientOverlay.requestFocus()
+        if (rootView.context.isAndroidTvDevice()) {
+            if (visible) {
+                composeAmbientOverlay?.post {
+                    if (ambientModeVisibleState) {
+                        composeAmbientOverlay.requestFocus()
+                    }
                 }
-            }
-        } else {
-            val webView = rootView.findViewById<View>(R.id.webViewYoutubeMusic)
-            composeControlDock.post {
-                if (!ambientModeVisibleState) {
-                    if (!composeControlDock.requestFocus(View.FOCUS_DOWN)) {
-                        webView?.requestFocus()
+            } else {
+                val webView = rootView.findViewById<View>(R.id.webViewYoutubeMusic)
+                composeControlDock.post {
+                    if (!ambientModeVisibleState) {
+                        if (!composeControlDock.requestFocus(View.FOCUS_DOWN)) {
+                            webView?.requestFocus()
+                        }
                     }
                 }
             }

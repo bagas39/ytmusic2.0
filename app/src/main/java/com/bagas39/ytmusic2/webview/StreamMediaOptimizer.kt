@@ -133,20 +133,24 @@ class StreamMediaOptimizer(private val webView: WebView) {
                             '  width: 3px;' +
                             '  margin: 0 2.5px;' +
                             '  height: var(--bar-peak, 32px);' +
-                            '  background-color: rgba(255, 255, 255, 0.82);' +
+                            '  background-color: rgba(255, 255, 255, 0.88);' +
                             '  border-radius: 99px;' +
+                            '  box-shadow: none;' +
                             '  transform: scaleY(0.08);' +
                             '  transform-origin: center;' +
                             '  will-change: transform, opacity;' +
                             '  transition: transform 0.25s ease, opacity 0.25s ease;' +
                             '}' +
                             '#ytm-visualizer-overlay.is-playing .ytm-viz-bar {' +
+                            '  background-color: rgba(255, 240, 243, 0.92);' +
+                            '  box-shadow: 0 0 6px rgba(255, 77, 109, 0.72), 0 0 12px rgba(212, 0, 42, 0.45);' +
                             '  transition: none !important;' +
                             '  animation: ytmSpectrum 0.85s cubic-bezier(0.4, 0, 0.2, 1) infinite alternate;' +
                             '}' +
                             '#ytm-visualizer-overlay.is-paused .ytm-viz-bar {' +
                             '  transform: scaleY(0.08) !important;' +
                             '  opacity: 0.28;' +
+                            '  box-shadow: none !important;' +
                             '  animation: none !important;' +
                             '}' +
                             '.ytm-viz-meta {' +

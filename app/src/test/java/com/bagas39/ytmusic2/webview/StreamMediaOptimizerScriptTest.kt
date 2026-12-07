@@ -97,6 +97,8 @@ class StreamMediaOptimizerScriptTest {
                 "ytmusic-app-layout:not([player-page-open]):not([player-ui-state=\"PLAYER_PAGE_OPEN\"]) #ytm-visualizer-overlay,"
             )
         )
+        assertTrue(script.contains("box-shadow: 0 0 6px rgba(255, 77, 109, 0.72), 0 0 12px rgba(212, 0, 42, 0.45);"))
+        assertTrue(script.contains("box-shadow: none !important;"))
     }
 
     @Test

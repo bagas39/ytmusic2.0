@@ -6,6 +6,7 @@ import android.content.ContextWrapper
 import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
@@ -55,12 +56,14 @@ import androidx.compose.runtime.withFrameMillis
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
@@ -68,6 +71,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -151,6 +155,7 @@ fun OledAmbientModeOverlay(
     if (!visible) return
 
     val context = LocalContext.current
+    val isTvMode = remember(context) { context.isAndroidTvDevice() }
     val prefs = remember(context) {
         context.getSharedPreferences("ytm_prefs", Context.MODE_PRIVATE)
     }
@@ -174,11 +179,13 @@ fun OledAmbientModeOverlay(
     val effectiveMotionEnabled = isMotionEnabled && !systemReducedMotion
 
     val playButtonFocusRequester = remember { FocusRequester() }
-    LaunchedEffect(visible) {
-        delay(120L)
-        try {
-            playButtonFocusRequester.requestFocus()
-        } catch (_: Exception) {}
+    LaunchedEffect(visible, isTvMode) {
+        if (visible && isTvMode) {
+            delay(120L)
+            try {
+                playButtonFocusRequester.requestFocus()
+            } catch (_: Exception) {}
+        }
     }
 
     var burnInStep by remember { mutableIntStateOf(0) }
@@ -706,6 +713,7 @@ private fun AmbientCarModeChip(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val isTvMode = rememberIsAndroidTv()
     var isFocused by remember { mutableStateOf(false) }
     val borderColor = when {
         isFocused -> AmbientPalette.FocusRing
@@ -725,7 +733,7 @@ private fun AmbientCarModeChip(
         border = BorderStroke(if (isFocused) 2.dp else 1.dp, borderColor),
         modifier = modifier
             .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
-            .onFocusChanged { isFocused = it.hasFocus }
+            .onFocusChanged { isFocused = isTvMode && it.hasFocus }
             .semantics(mergeDescendants = true) {
                 selected = isCarMode
                 contentDescription = if (isCarMode) "Mode Mobil aktif, ketuk untuk standar" else "Aktifkan Mode Mobil"
@@ -754,6 +762,7 @@ private fun AmbientMotionChip(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val isTvMode = rememberIsAndroidTv()
     var isFocused by remember { mutableStateOf(false) }
     val borderColor = when {
         isFocused -> AmbientPalette.FocusRing
@@ -775,7 +784,7 @@ private fun AmbientMotionChip(
         border = BorderStroke(if (isFocused) 2.dp else 1.dp, borderColor),
         modifier = modifier
             .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
-            .onFocusChanged { isFocused = it.hasFocus }
+            .onFocusChanged { isFocused = isTvMode && it.hasFocus }
             .semantics(mergeDescendants = true) {
                 selected = isMotionEnabled
                 contentDescription = if (systemReducedMotion) {
@@ -804,12 +813,13 @@ private fun AmbientMotionChip(
 
 @Composable
 private fun AmbientCloseButton(onDismiss: () -> Unit) {
+    val isTvMode = rememberIsAndroidTv()
     var isFocused by remember { mutableStateOf(false) }
     OutlinedButton(
         onClick = onDismiss,
         modifier = Modifier
             .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
-            .onFocusChanged { isFocused = it.hasFocus }
+            .onFocusChanged { isFocused = isTvMode && it.hasFocus }
             .semantics { contentDescription = "Keluar dari Mode Ambient" },
         shape = RoundedCornerShape(10.dp),
         border = BorderStroke(
@@ -835,6 +845,11 @@ private fun VinylDiscCenterpiece(
     isMotionActive: Boolean,
     showEqualizerBars: Boolean
 ) {
+    val vinylGlowAlpha by animateFloatAsState(
+        targetValue = if (isPlaying) 1f else 0f,
+        animationSpec = tween(durationMillis = 450),
+        label = "vinylGlow"
+    )
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -853,6 +868,27 @@ private fun VinylDiscCenterpiece(
         ) {
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val radius = size.minDimension / 2f
+                if (vinylGlowAlpha > 0.01f) {
+                    val haloSpreadPx = 14.dp.toPx()
+                    val haloRadius = radius + haloSpreadPx
+                    val rimStop = (radius / haloRadius).coerceIn(0.60f, 0.94f)
+                    val midStop = (rimStop + (1f - rimStop) * 0.45f).coerceAtMost(0.98f)
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colorStops = arrayOf(
+                                0f to Color.Transparent,
+                                (rimStop * 0.92f) to AmbientPalette.CrimsonPrimary.copy(alpha = 0.22f * vinylGlowAlpha),
+                                rimStop to AmbientPalette.CrimsonPrimary.copy(alpha = 0.26f * vinylGlowAlpha),
+                                midStop to AmbientPalette.CrimsonPrimary.copy(alpha = 0.10f * vinylGlowAlpha),
+                                1f to Color.Transparent
+                            ),
+                            center = center,
+                            radius = haloRadius
+                        ),
+                        radius = haloRadius,
+                        center = center
+                    )
+                }
                 drawCircle(color = AmbientPalette.VinylBody, radius = radius)
                 drawCircle(
                     color = AmbientPalette.VinylRim,
@@ -870,8 +906,35 @@ private fun VinylDiscCenterpiece(
                 rotate(degrees = rotationDegProvider(), pivot = center) {
                     val arcInset = radius * 0.14f
                     val arcSize = Size(size.width - arcInset * 2f, size.height - arcInset * 2f)
+                    if (vinylGlowAlpha > 0.01f) {
+                        val arcGlowColor = AmbientPalette.CrimsonPrimary.copy(alpha = 0.16f * vinylGlowAlpha)
+                        val arcGlowStroke = Stroke(width = 5.dp.toPx(), cap = StrokeCap.Round)
+                        drawArc(
+                            color = arcGlowColor,
+                            startAngle = -35f,
+                            sweepAngle = 55f,
+                            useCenter = false,
+                            topLeft = Offset(arcInset, arcInset),
+                            size = arcSize,
+                            style = arcGlowStroke
+                        )
+                        drawArc(
+                            color = arcGlowColor,
+                            startAngle = 145f,
+                            sweepAngle = 55f,
+                            useCenter = false,
+                            topLeft = Offset(arcInset, arcInset),
+                            size = arcSize,
+                            style = arcGlowStroke
+                        )
+                    }
+                    val arcColor = lerp(
+                        AmbientPalette.ControlBorder.copy(alpha = 0.45f),
+                        AmbientPalette.ActiveBorder.copy(alpha = 0.55f),
+                        vinylGlowAlpha
+                    )
                     drawArc(
-                        color = AmbientPalette.ControlBorder.copy(alpha = 0.45f),
+                        color = arcColor,
                         startAngle = -35f,
                         sweepAngle = 55f,
                         useCenter = false,
@@ -880,7 +943,7 @@ private fun VinylDiscCenterpiece(
                         style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round)
                     )
                     drawArc(
-                        color = AmbientPalette.ControlBorder.copy(alpha = 0.45f),
+                        color = arcColor,
                         startAngle = 145f,
                         sweepAngle = 55f,
                         useCenter = false,
@@ -949,6 +1012,23 @@ private fun VinylDiscCenterpiece(
             Box(
                 modifier = Modifier
                     .size(16.dp)
+                    .drawBehind {
+                        if (vinylGlowAlpha > 0.01f) {
+                            val r = 14.dp.toPx()
+                            drawCircle(
+                                brush = Brush.radialGradient(
+                                    colors = listOf(
+                                        AmbientPalette.ActiveBorder.copy(alpha = 0.28f * vinylGlowAlpha),
+                                        Color.Transparent
+                                    ),
+                                    center = center,
+                                    radius = r
+                                ),
+                                radius = r,
+                                center = center
+                            )
+                        }
+                    }
                     .clip(CircleShape)
                     .background(AmbientPalette.ActiveBorder),
                 contentAlignment = Alignment.Center
@@ -978,16 +1058,38 @@ private fun AmbientCadenceBars(
 ) {
     val staticHeights = remember { listOf(6f, 11f, 16f, 11f, 6f) }
     val barColor = if (animate) AmbientPalette.ActiveBorder else AmbientPalette.ControlBorder
+    val glowAlpha by animateFloatAsState(
+        targetValue = if (animate) 1f else 0f,
+        animationSpec = tween(durationMillis = 350),
+        label = "ambientBarsGlow"
+    )
     Canvas(
         modifier = Modifier
             .width(40.dp)
             .height(18.dp)
     ) {
+        if (glowAlpha > 0.01f) {
+            val auraRadius = size.width * 0.75f
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        AmbientPalette.CrimsonPrimary.copy(alpha = 0.20f * glowAlpha),
+                        Color.Transparent
+                    ),
+                    center = center,
+                    radius = auraRadius
+                ),
+                radius = auraRadius,
+                center = center
+            )
+        }
         val deg = if (animate) rotationDegProvider() else 0f
         val barWidthPx = 4.dp.toPx()
         val gapPx = 5.dp.toPx()
         val cornerPx = 2.dp.toPx()
         val cornerRadius = CornerRadius(cornerPx, cornerPx)
+        val glowInflatePx = 2.dp.toPx()
+        val glowCornerRadius = CornerRadius(cornerPx + glowInflatePx, cornerPx + glowInflatePx)
         for (index in 0 until 5) {
             val hDp = if (animate) {
                 val wave = abs(sin((deg * 0.14) + index * 1.05))
@@ -998,6 +1100,14 @@ private fun AmbientCadenceBars(
             val barHeightPx = hDp.dp.toPx().coerceAtMost(size.height)
             val x = index * (barWidthPx + gapPx)
             val y = (size.height - barHeightPx) / 2f
+            if (glowAlpha > 0.01f) {
+                drawRoundRect(
+                    color = AmbientPalette.CrimsonPrimary.copy(alpha = 0.22f * glowAlpha),
+                    topLeft = Offset(x - glowInflatePx, y - glowInflatePx),
+                    size = Size(barWidthPx + glowInflatePx * 2f, barHeightPx + glowInflatePx * 2f),
+                    cornerRadius = glowCornerRadius
+                )
+            }
             drawRoundRect(
                 color = barColor,
                 topLeft = Offset(x, y),
@@ -1069,6 +1179,7 @@ private fun AmbientLyricSpotlight(
     isCompactHeight: Boolean = false,
     onRetryLyrics: () -> Unit
 ) {
+    val isTvMode = rememberIsAndroidTv()
     val isActiveLine = lyricDisplay is AmbientLyricDisplay.ActiveLine
     val borderColor = if (isActiveLine) AmbientPalette.ActiveBorder else AmbientPalette.ControlBorder
 
@@ -1156,7 +1267,7 @@ private fun AmbientLyricSpotlight(
                             onClick = onRetryLyrics,
                             modifier = Modifier
                                 .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
-                                .onFocusChanged { isRetryFocused = it.hasFocus },
+                                .onFocusChanged { isRetryFocused = isTvMode && it.hasFocus },
                             shape = RoundedCornerShape(10.dp),
                             border = BorderStroke(
                                 width = if (isRetryFocused) 2.dp else 1.dp,
@@ -1267,7 +1378,7 @@ private fun AmbientProgressSection(
                 ),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .onFocusChanged { isSeekFocused = it.hasFocus }
+                    .onFocusChanged { isSeekFocused = isTvMode && it.hasFocus }
                     .onPreviewKeyEvent { keyEvent ->
                         if (keyEvent.type != KeyEventType.KeyDown) {
                             return@onPreviewKeyEvent false
@@ -1371,6 +1482,7 @@ private fun AmbientSecondaryTransportButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val isTvMode = rememberIsAndroidTv()
     var isFocused by remember { mutableStateOf(false) }
     Surface(
         onClick = onClick,
@@ -1382,7 +1494,7 @@ private fun AmbientSecondaryTransportButton(
         ),
         modifier = modifier
             .heightIn(min = minHeight)
-            .onFocusChanged { isFocused = it.hasFocus }
+            .onFocusChanged { isFocused = isTvMode && it.hasFocus }
             .semantics(mergeDescendants = true) {
                 contentDescription = if (isPrevious) "Lagu sebelumnya" else "Lagu berikutnya"
             }
@@ -1421,6 +1533,7 @@ private fun AmbientPrimaryPlayButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val isTvMode = rememberIsAndroidTv()
     var isFocused by remember { mutableStateOf(false) }
     val actionLabel = if (isPlaying) "Jeda" else "Putar"
     Surface(
@@ -1434,7 +1547,7 @@ private fun AmbientPrimaryPlayButton(
         modifier = modifier
             .heightIn(min = minHeight)
             .focusRequester(focusRequester)
-            .onFocusChanged { isFocused = it.hasFocus }
+            .onFocusChanged { isFocused = isTvMode && it.hasFocus }
             .semantics(mergeDescendants = true) {
                 contentDescription = if (isPlaying) "Jeda pemutaran" else "Putar lagu"
             }

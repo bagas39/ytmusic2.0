@@ -95,6 +95,7 @@ fun AudioFxStudioSheet(
     var isRendered by remember { mutableStateOf(visible) }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val closeFocusRequester = remember { FocusRequester() }
+    val isTvMode = rememberIsAndroidTv()
 
     LaunchedEffect(visible) {
         if (visible) {
@@ -121,8 +122,8 @@ fun AudioFxStudioSheet(
         }
     }
 
-    LaunchedEffect(visible, isRendered) {
-        if (visible && isRendered) {
+    LaunchedEffect(visible, isRendered, isTvMode) {
+        if (visible && isRendered && isTvMode) {
             delay(150L)
             try {
                 closeFocusRequester.requestFocus()
@@ -294,6 +295,7 @@ private fun AudioFxHeaderButton(
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
+    val isTvMode = rememberIsAndroidTv()
     var isFocused by remember { mutableStateOf(false) }
     val borderColor = when {
         !enabled -> YtmPalette.SubtleDivider
@@ -306,7 +308,7 @@ private fun AudioFxHeaderButton(
         enabled = enabled,
         modifier = modifier
             .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
-            .onFocusChanged { isFocused = it.hasFocus }
+            .onFocusChanged { isFocused = isTvMode && it.hasFocus }
             .semantics { contentDescription = contentDescriptionText },
         shape = RoundedCornerShape(10.dp),
         border = BorderStroke(if (isFocused) 1.5.dp else 1.dp, borderColor),
@@ -332,6 +334,7 @@ private fun SpeedPresetSection(
     state: AudioFxState,
     onSelectSpeedPreset: (SpeedPreset) -> Unit
 ) {
+    val isTvMode = rememberIsAndroidTv()
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -384,7 +387,7 @@ private fun SpeedPresetSection(
                     modifier = Modifier
                         .weight(1f)
                         .heightIn(min = 56.dp)
-                        .onFocusChanged { isFocused = it.hasFocus }
+                        .onFocusChanged { isFocused = isTvMode && it.hasFocus }
                         .semantics(mergeDescendants = true) {
                             selected = isSelected
                             contentDescription = "Mode ${preset.displayName}"
@@ -425,6 +428,7 @@ private fun BassAndNormalizerCard(
     onVolumeNormalizerToggled: (Boolean) -> Unit
 ) {
     val bassPercent = (state.clampedBassBoost / 10).coerceIn(0, 100)
+    val isTvMode = rememberIsAndroidTv()
 
     Surface(
         shape = RoundedCornerShape(14.dp),
@@ -459,7 +463,6 @@ private fun BassAndNormalizerCard(
                     )
                 }
 
-                val isTvMode = rememberIsAndroidTv()
                 var isBassFocused by remember { mutableStateOf(false) }
                 var lastDispatchedBass by remember(state.clampedBassBoost) {
                     mutableIntStateOf(state.clampedBassBoost)
@@ -495,7 +498,7 @@ private fun BassAndNormalizerCard(
                         ),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .onFocusChanged { isBassFocused = it.hasFocus }
+                            .onFocusChanged { isBassFocused = isTvMode && it.hasFocus }
                             .onPreviewKeyEvent { keyEvent ->
                                 if (keyEvent.type != KeyEventType.KeyDown) {
                                     return@onPreviewKeyEvent false
@@ -536,7 +539,7 @@ private fun BassAndNormalizerCard(
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = 48.dp)
-                    .onFocusChanged { isSwitchRowFocused = it.hasFocus }
+                    .onFocusChanged { isSwitchRowFocused = isTvMode && it.hasFocus }
                     .semantics(mergeDescendants = true) {
                         role = Role.Switch
                         toggleableState = ToggleableState(state.volumeNormalizerEnabled)
@@ -664,7 +667,7 @@ private fun EqualizerCard(
                             border = BorderStroke(if (isFocused) 1.5.dp else 1.dp, borderColor),
                             modifier = Modifier
                                 .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
-                                .onFocusChanged { isFocused = it.hasFocus }
+                                .onFocusChanged { isFocused = isTvMode && it.hasFocus }
                                 .semantics(mergeDescendants = true) {
                                     selected = isSelected
                                     contentDescription = "Preset equalizer ${preset.displayName}"
@@ -751,7 +754,7 @@ private fun EqualizerCard(
                                 ),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .onFocusChanged { isBandFocused = it.hasFocus }
+                                    .onFocusChanged { isBandFocused = isTvMode && it.hasFocus }
                                     .onPreviewKeyEvent { keyEvent ->
                                         if (keyEvent.type != KeyEventType.KeyDown) {
                                             return@onPreviewKeyEvent false

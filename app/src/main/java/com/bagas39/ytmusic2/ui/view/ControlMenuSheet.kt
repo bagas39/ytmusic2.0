@@ -89,6 +89,7 @@ fun ControlMenuSheet(
     var pendingAction by remember { mutableStateOf<(() -> Unit)?>(null) }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val closeFocusRequester = remember { FocusRequester() }
+    val isTvMode = rememberIsAndroidTv()
 
     LaunchedEffect(visible) {
         if (visible) {
@@ -116,12 +117,14 @@ fun ControlMenuSheet(
         }
     }
 
-    LaunchedEffect(visible, isRendered) {
+    LaunchedEffect(visible, isRendered, isTvMode) {
         if (visible && isRendered) {
-            delay(150L)
-            try {
-                closeFocusRequester.requestFocus()
-            } catch (_: Exception) {}
+            if (isTvMode) {
+                delay(150L)
+                try {
+                    closeFocusRequester.requestFocus()
+                } catch (_: Exception) {}
+            }
         } else if (!visible && !isRendered && pendingAction != null) {
             val action = pendingAction
             pendingAction = null
@@ -232,7 +235,7 @@ fun ControlMenuSheet(
                         modifier = Modifier
                             .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
                             .focusRequester(closeFocusRequester)
-                            .onFocusChanged { isCloseFocused = it.hasFocus }
+                            .onFocusChanged { isCloseFocused = isTvMode && it.hasFocus }
                             .semantics { contentDescription = "Tutup menu pengaturan" },
                         shape = RoundedCornerShape(10.dp),
                         border = BorderStroke(
@@ -368,7 +371,7 @@ fun ControlMenuSheet(
                                                 modifier = Modifier
                                                     .weight(1f)
                                                     .heightIn(min = 52.dp)
-                                                    .onFocusChanged { isChipFocused = it.hasFocus }
+                                                    .onFocusChanged { isChipFocused = isTvMode && it.hasFocus }
                                                     .semantics(mergeDescendants = true) {
                                                         selected = isSelected
                                                         contentDescription = "${quality.displayName}, ${quality.bitrateLabel}"
@@ -434,6 +437,7 @@ private fun MenuActionTile(
     contentDescriptionText: String,
     onClick: () -> Unit
 ) {
+    val isTvMode = rememberIsAndroidTv()
     var isFocused by remember { mutableStateOf(false) }
     val borderColor = when {
         isFocused -> YtmPalette.FocusRing
@@ -449,7 +453,7 @@ private fun MenuActionTile(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = 60.dp)
-            .onFocusChanged { isFocused = it.hasFocus }
+            .onFocusChanged { isFocused = isTvMode && it.hasFocus }
             .semantics(mergeDescendants = true) {
                 contentDescription = contentDescriptionText
             }

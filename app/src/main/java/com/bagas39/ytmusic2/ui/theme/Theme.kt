@@ -1,9 +1,17 @@
 package com.bagas39.ytmusic2.ui.theme
 
+import androidx.compose.material.ripple.RippleAlpha
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.LocalRippleConfiguration
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.RippleConfiguration
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import com.bagas39.ytmusic2.ui.view.isAndroidTvDevice
 
 private val YtmDarkColorScheme = darkColorScheme(
     primary = YtmPalette.CrimsonPrimary,
@@ -14,11 +22,30 @@ private val YtmDarkColorScheme = darkColorScheme(
     onSecondaryContainer = YtmPalette.TextPrimary
 )
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun YtmTheme(content: @Composable () -> Unit) {
+    val context = LocalContext.current
+    val isTvMode = remember(context) { context.isAndroidTvDevice() }
+    val rippleConfig = remember(isTvMode) {
+        RippleConfiguration(
+            color = Color.White,
+            rippleAlpha = RippleAlpha(
+                draggedAlpha = 0.08f,
+                focusedAlpha = if (isTvMode) 0.12f else 0f,
+                hoveredAlpha = 0.04f,
+                pressedAlpha = 0.08f
+            )
+        )
+    }
+
     MaterialTheme(
         colorScheme = YtmDarkColorScheme,
-        typography = YtmTypography,
-        content = content
-    )
+        typography = YtmTypography
+    ) {
+        CompositionLocalProvider(
+            LocalRippleConfiguration provides rippleConfig,
+            content = content
+        )
+    }
 }
