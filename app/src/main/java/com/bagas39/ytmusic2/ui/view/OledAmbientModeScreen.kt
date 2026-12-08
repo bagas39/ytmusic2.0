@@ -150,7 +150,8 @@ fun OledAmbientModeOverlay(
     onPlayPause: () -> Unit,
     onNext: () -> Unit,
     onSeekTo: (Long) -> Unit,
-    onRetryLyrics: () -> Unit
+    onRetryLyrics: () -> Unit,
+    clockProvider: () -> Pair<String, String> = ::formatClockAndDate
 ) {
     if (!visible) return
 
@@ -236,9 +237,9 @@ fun OledAmbientModeOverlay(
         }
     }
 
-    val clockPair by produceState(initialValue = formatClockAndDate()) {
+    val clockPair by produceState(initialValue = clockProvider()) {
         while (true) {
-            value = formatClockAndDate()
+            value = clockProvider()
             delay(1000L)
         }
     }

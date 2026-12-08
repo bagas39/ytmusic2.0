@@ -32,11 +32,17 @@ jobs:
       - name: Run Unit Tests
         run: ./gradlew testDebugUnitTest
 
+      - name: Verify Compose UI Snapshots
+        run: ./gradlew verifyRoborazziDebug
+
       - name: Build Debug APK
         run: ./gradlew assembleDebug
 
       - name: Verify Release R8 Build
         run: ./gradlew assembleRelease
+
+      - name: Run Android Lint
+        run: ./gradlew lintDebug
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
