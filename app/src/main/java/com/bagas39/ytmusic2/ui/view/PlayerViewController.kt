@@ -328,7 +328,7 @@ class PlayerViewController(private val rootView: View) {
 
     @OptIn(ExperimentalFoundationApi::class)
     @Composable
-    private fun YtmModernControlDock() {
+    internal fun YtmModernControlDock() {
         val isTvMode = rememberIsAndroidTv()
 
         LaunchedEffect(adSkipTriggerIdState) {
