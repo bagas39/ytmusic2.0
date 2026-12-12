@@ -18,6 +18,11 @@ import com.bagas39.ytmusic2.KeepAliveWebView
 import com.bagas39.ytmusic2.MusicBackgroundService
 import com.bagas39.ytmusic2.R
 import com.bagas39.ytmusic2.audiofx.AudioFxManager
+import com.bagas39.ytmusic2.downloader.CapturedOnlineSong
+import com.bagas39.ytmusic2.downloader.DownloadExecutionPort
+import com.bagas39.ytmusic2.downloader.OfflineLibraryHostPort
+import com.bagas39.ytmusic2.downloader.OfflineLibraryStoragePort
+import com.bagas39.ytmusic2.downloader.OfflineLibraryWorkflow
 import com.bagas39.ytmusic2.downloader.SongDownloader
 import com.bagas39.ytmusic2.lyrics.LyricsDataPort
 import com.bagas39.ytmusic2.lyrics.LyricsRepository
@@ -35,9 +40,7 @@ import com.bagas39.ytmusic2.player.OnlineTrackSnapshot
 import com.bagas39.ytmusic2.player.PlaybackNotificationPayload
 import com.bagas39.ytmusic2.player.PlaybackPlatformPort
 import com.bagas39.ytmusic2.player.PlaybackSession
-import com.bagas39.ytmusic2.stats.AutoDownloadCandidate
 import com.bagas39.ytmusic2.stats.ListeningStatsManager
-import com.bagas39.ytmusic2.stats.SmartAutoDownloadMode
 import com.bagas39.ytmusic2.stats.StatsTimeWindow
 import com.bagas39.ytmusic2.webview.StreamMediaOptimizer
 import com.bagas39.ytmusic2.ui.dialog.AppDialogManager
@@ -48,7 +51,6 @@ import com.bagas39.ytmusic2.util.PermissionHelper
 import com.bagas39.ytmusic2.webview.YtmWebManager
 import java.io.File
 import java.lang.ref.WeakReference
-import java.util.Locale
 
 class AppCoordinator(private val activity: AppCompatActivity) {
 
@@ -63,17 +65,13 @@ class AppCoordinator(private val activity: AppCompatActivity) {
     private lateinit var dialogManager: AppDialogManager
     private lateinit var playbackSession: PlaybackSession
     private lateinit var syncedLyricsSession: SyncedLyricsSession
+    private lateinit var offlineLibraryWorkflow: OfflineLibraryWorkflow
 
     private var sleepTimer: CountDownTimer? = null
     private var sleepTimerRemainingMs: Long = 0L
     private var selectedWrappedWindow: StatsTimeWindow = StatsTimeWindow.LAST_7_DAYS
-    private var isSmartDownloadDialogShowing: Boolean = false
-    private var pendingSmartDownloadCandidate: AutoDownloadCandidate? = null
-    private val inFlightSmartDownloadCheckKeys = mutableSetOf<String>()
     @Volatile private var isActivityVisible: Boolean = false
     @Volatile private var isCoordinatorDestroyed: Boolean = false
-    private var pendingAllFilesAccessReturn: Boolean = false
-    private var reopenOfflineDialogAfterAllFilesAccess: Boolean = false
 
     private val audioManager: AudioManager? by lazy {
         activity.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
@@ -142,7 +140,9 @@ class AppCoordinator(private val activity: AppCompatActivity) {
             onAutoDownloadSuggested = { candidate, mode ->
                 activity.runOnUiThread {
                     if (isCoordinatorDestroyed || activity.isDestroyed) return@runOnUiThread
-                    handleSmartAutoDownloadCandidate(candidate, mode)
+                    if (::offlineLibraryWorkflow.isInitialized) {
+                        offlineLibraryWorkflow.handleSmartAutoDownloadCandidate(candidate, mode)
+                    }
                 }
             }
         }
@@ -158,9 +158,9 @@ class AppCoordinator(private val activity: AppCompatActivity) {
         val savedQualityName = initialPrefs.getString("audio_quality", AudioQuality.AUTO.name)
         val savedQuality = AudioQuality.fromName(savedQualityName)
         viewController.setAudioQuality(savedQuality)
-        viewController.setShowAllFilesAccessOption(shouldOfferAllFilesAccess())
 
         initModules(savedDataSaver, savedQuality)
+        offlineLibraryWorkflow.refreshAllFilesAccessOption()
         webManager.setDataSaverEnabled(savedDataSaver)
 
         kotlin.concurrent.thread(name = "ytm-cover-cleanup") {
@@ -562,6 +562,245 @@ class AppCoordinator(private val activity: AppCompatActivity) {
                 viewController.updatePlaybackModes(isShuffle, repeatMode)
             }
         }
+
+        offlineLibraryWorkflow = OfflineLibraryWorkflow(
+            downloader = object : DownloadExecutionPort {
+                override fun captureCurrentOnlineSong(): CapturedOnlineSong? {
+                    val videoId = webManager.getCurrentVideoId() ?: return null
+                    val online = playbackSession.currentOnlineTrack
+                    return CapturedOnlineSong(
+                        videoId = videoId,
+                        title = online.title,
+                        artist = online.artist
+                    )
+                }
+
+                override fun checkDuplicateAsync(
+                    title: String,
+                    artist: String,
+                    onResult: (alreadyDownloaded: Boolean) -> Unit
+                ) {
+                    kotlin.concurrent.thread(name = "ytm-smart-dl-check") {
+                        val alreadyDownloaded = try {
+                            downloader.findDuplicateFile(title, artist) != null
+                        } catch (_: Exception) {
+                            false
+                        }
+                        activity.runOnUiThread {
+                            onResult(alreadyDownloaded)
+                        }
+                    }
+                }
+
+                override fun downloadSong(
+                    videoId: String,
+                    title: String,
+                    artist: String,
+                    forceDownload: Boolean,
+                    onStart: (displayTitle: String) -> Unit,
+                    onQueued: (displayTitle: String, queuePosition: Int) -> Unit,
+                    onDuplicateFound: (existingFile: File) -> Unit,
+                    onSuccess: (displayTitle: String) -> Unit,
+                    onPartialSuccess: (displayTitle: String, savedFileName: String, warning: String) -> Unit,
+                    onError: (displayTitle: String, error: String) -> Unit
+                ) {
+                    downloader.downloadSong(
+                        videoId = videoId,
+                        title = title,
+                        artist = artist,
+                        forceDownload = forceDownload,
+                        onStart = onStart,
+                        onDuplicateFound = onDuplicateFound,
+                        onSuccess = onSuccess,
+                        onPartialSuccess = onPartialSuccess,
+                        onError = onError,
+                        onQueued = onQueued
+                    )
+                }
+            },
+            storage = object : OfflineLibraryStoragePort {
+                override fun getOfflineAudioFiles(): List<File> = FileUtils.getOfflineAudioFiles()
+
+                override fun getDownloadDirPath(): String = FileUtils.getDownloadDir().absolutePath
+
+                override fun hasLocalLyrics(file: File): Boolean = LyricsRepository.hasLocalLyrics(file)
+
+                override fun fetchAndSaveLyricsForFile(
+                    file: File,
+                    onResult: (com.bagas39.ytmusic2.lyrics.LyricsResult?) -> Unit
+                ) {
+                    LyricsRepository.getLyricsAsync(
+                        title = file.nameWithoutExtension,
+                        offlineFile = file,
+                        ignoreLocalCache = true,
+                        onResult = onResult
+                    )
+                }
+
+                override fun deleteSongAndCompanions(file: File): Boolean = FileUtils.deleteSongAndCompanions(file)
+
+                override fun deleteLocalLyrics(file: File): Boolean = LyricsRepository.deleteLocalLyrics(file)
+
+                override fun cleanupStrayThumbnailsAsync() {
+                    kotlin.concurrent.thread(name = "ytm-cover-cleanup-post-perm") {
+                        try {
+                            FileUtils.moveStrayThumbnailsToCoversDir()
+                        } catch (_: Exception) {}
+                    }
+                }
+
+                override fun openDownloadFolder() = FileUtils.openDownloadFolder(activity)
+
+                override fun openFileWithExternalApp(file: File) = FileUtils.openFileWithExternalApp(activity, file)
+
+                override fun shareFile(file: File) = FileUtils.shareFile(activity, file)
+
+                override fun hasStoragePermission(): Boolean = PermissionHelper.hasStoragePermission(activity)
+
+                override fun requestStoragePermission() = PermissionHelper.requestStoragePermission(activity)
+
+                override fun hasAllFilesAccess(): Boolean = PermissionHelper.hasAllFilesAccess()
+
+                override fun canRequestAllFilesAccess(): Boolean = PermissionHelper.canRequestAllFilesAccess(activity)
+
+                override fun requestAllFilesAccess(): Boolean = PermissionHelper.requestAllFilesAccess(activity)
+            },
+            host = object : OfflineLibraryHostPort {
+                override fun isUiActive(): Boolean =
+                    !activity.isFinishing && !activity.isDestroyed && !isCoordinatorDestroyed
+
+                override fun isCoordinatorDestroyed(): Boolean = isCoordinatorDestroyed
+
+                override fun activeOfflineFilePath(): String? = offlinePlayer.currentSong?.absolutePath
+
+                override fun stopOfflinePlayback() = offlinePlayer.stop()
+
+                override fun updateOfflinePlaylist(files: List<File>) {
+                    if (::offlinePlayer.isInitialized && !isCoordinatorDestroyed) {
+                        offlinePlayer.setPlaylist(files)
+                    }
+                }
+
+                override fun playOfflineFile(file: File) {
+                    startOfflinePlayback {
+                        offlinePlayer.playSong(file)
+                    }
+                }
+
+                override fun playOfflineAtIndex(index: Int, files: List<File>) {
+                    startOfflinePlayback {
+                        offlinePlayer.playSongAtIndex(index, files)
+                    }
+                }
+
+                override fun onLocalLyricsSaved(file: File) =
+                    syncedLyricsSession.onLocalLyricsSavedForOfflineFile(file)
+
+                override fun onLocalLyricsDeleted(file: File) =
+                    syncedLyricsSession.onLocalLyricsDeletedForOfflineFile(file)
+
+                override fun markAutoDownloadPromptShown(trackKey: String) =
+                    listeningStats.markAutoDownloadPromptShown(trackKey)
+
+                override fun dismissAutoDownloadForTrack(trackKey: String) =
+                    listeningStats.dismissAutoDownloadForTrack(trackKey)
+
+                override fun setShowAllFilesAccessOption(show: Boolean) =
+                    viewController.setShowAllFilesAccessOption(show)
+
+                override fun showToast(message: String, longDuration: Boolean) {
+                    val duration = if (longDuration) Toast.LENGTH_LONG else Toast.LENGTH_SHORT
+                    Toast.makeText(activity, message, duration).show()
+                }
+
+                override fun showDuplicateConfirmDialog(
+                    existingFile: File,
+                    onRedownload: () -> Unit,
+                    onPlayOffline: () -> Unit
+                ) = dialogManager.showDuplicateConfirmDialog(
+                    existingFile = existingFile,
+                    onRedownload = onRedownload,
+                    onPlayOffline = onPlayOffline
+                )
+
+                override fun showAllFilesAccessPromptDialog(
+                    reason: String,
+                    onOpenSettings: () -> Unit
+                ) = dialogManager.showAllFilesAccessPromptDialog(
+                    reason = reason,
+                    onOpenSettings = onOpenSettings
+                )
+
+                override fun showOfflineFilesDialog(
+                    files: List<File>,
+                    storagePath: String,
+                    hasLyricsPredicate: (File) -> Boolean,
+                    onSelectFileIndex: (Int) -> Unit,
+                    onBatchDeleteClicked: () -> Unit,
+                    onOpenFolder: () -> Unit,
+                    onRequestAllFilesAccess: (() -> Unit)?
+                ) = dialogManager.showOfflineFilesDialog(
+                    files = files,
+                    storagePath = storagePath,
+                    hasLyricsPredicate = hasLyricsPredicate,
+                    onSelectFileIndex = onSelectFileIndex,
+                    onBatchDeleteClicked = onBatchDeleteClicked,
+                    onOpenFolder = onOpenFolder,
+                    onRequestAllFilesAccess = onRequestAllFilesAccess
+                )
+
+                override fun showBatchDeleteDialog(
+                    files: List<File>,
+                    hasLyricsPredicate: (File) -> Boolean,
+                    onConfirmBatchDelete: (List<File>) -> Unit
+                ) = dialogManager.showBatchDeleteDialog(
+                    files = files,
+                    hasLyricsPredicate = hasLyricsPredicate,
+                    onConfirmBatchDelete = onConfirmBatchDelete
+                )
+
+                override fun showFileActionDialog(
+                    file: File,
+                    hasLyrics: Boolean,
+                    onPlay: () -> Unit,
+                    onOpenWith: () -> Unit,
+                    onShare: () -> Unit,
+                    onDownloadLyrics: () -> Unit,
+                    onDeleteLyricsOnly: () -> Unit,
+                    onDelete: () -> Unit
+                ) = dialogManager.showFileActionDialog(
+                    file = file,
+                    hasLyrics = hasLyrics,
+                    onPlay = onPlay,
+                    onOpenWith = onOpenWith,
+                    onShare = onShare,
+                    onDownloadLyrics = onDownloadLyrics,
+                    onDeleteLyricsOnly = onDeleteLyricsOnly,
+                    onDelete = onDelete
+                )
+
+                override fun showDeleteConfirmDialog(file: File, onConfirmDelete: () -> Unit) =
+                    dialogManager.showDeleteConfirmDialog(file, onConfirmDelete)
+
+                override fun showSmartAutoDownloadDialog(
+                    title: String,
+                    artist: String,
+                    playCount: Int,
+                    onDownloadNow: () -> Unit,
+                    onLater: () -> Unit,
+                    onNeverForTrack: () -> Unit,
+                    onDismissed: () -> Unit
+                ) = dialogManager.showSmartAutoDownloadDialog(
+                    title = title,
+                    artist = artist,
+                    playCount = playCount,
+                    onDownloadNow = onDownloadNow,
+                    onLater = onLater,
+                    onNeverForTrack = onNeverForTrack,
+                    onDismissed = onDismissed
+                )
+            }
+        )
     }
 
     private fun setupViewControllerEvents() {
@@ -624,7 +863,7 @@ class AppCoordinator(private val activity: AppCompatActivity) {
         }
         viewController.onOfflineClicked = { showOfflineFiles() }
         viewController.onRequestAllFilesAccessClicked = {
-            launchAllFilesAccessSettings(reopenOfflineOnReturn = false)
+            offlineLibraryWorkflow.launchAllFilesAccessSettings(reopenOfflineOnReturn = false)
         }
         viewController.onSleepTimerClicked = { showSleepTimerOptions() }
         viewController.onOfflineCloseClicked = { offlinePlayer.stop() }
@@ -704,260 +943,10 @@ class AppCoordinator(private val activity: AppCompatActivity) {
         syncedLyricsSession.onSurfaceOpened()
     }
 
-    fun startDownloadProcess(forceDownload: Boolean = false) {
-        if (!PermissionHelper.hasStoragePermission(activity)) {
-            PermissionHelper.requestStoragePermission(activity)
-            return
-        }
+    fun startDownloadProcess(forceDownload: Boolean = false) =
+        offlineLibraryWorkflow.startDownloadProcess(forceDownload)
 
-        val videoId = webManager.getCurrentVideoId()
-        if (videoId == null) {
-            Toast.makeText(activity, "Putar lagu dulu, lalu tekan Unduh", Toast.LENGTH_SHORT).show()
-            return
-        }
-
-        val online = playbackSession.currentOnlineTrack
-        startCapturedDownload(
-            videoId = videoId,
-            title = online.title,
-            artist = online.artist,
-            forceDownload = forceDownload
-        )
-    }
-
-    private fun startCapturedDownload(
-        videoId: String,
-        title: String,
-        artist: String,
-        forceDownload: Boolean
-    ) {
-        if (!PermissionHelper.hasStoragePermission(activity)) {
-            PermissionHelper.requestStoragePermission(activity)
-            return
-        }
-
-        downloader.downloadSong(
-            videoId = videoId,
-            title = title,
-            artist = artist,
-            forceDownload = forceDownload,
-            onStart = { displayTitle ->
-                if (!activity.isFinishing && !activity.isDestroyed && !isCoordinatorDestroyed) {
-                    Toast.makeText(activity, "Mulai mengunduh: $displayTitle", Toast.LENGTH_SHORT).show()
-                }
-            },
-            onQueued = { displayTitle, queuePosition ->
-                if (!activity.isFinishing && !activity.isDestroyed && !isCoordinatorDestroyed) {
-                    Toast.makeText(activity, "Ditambahkan ke antrean (#$queuePosition): $displayTitle", Toast.LENGTH_SHORT).show()
-                }
-            },
-            onDuplicateFound = { existingFile ->
-                if (!activity.isFinishing && !activity.isDestroyed && !isCoordinatorDestroyed) {
-                    dialogManager.showDuplicateConfirmDialog(
-                        existingFile = existingFile,
-                        onRedownload = {
-                            startCapturedDownload(
-                                videoId = videoId,
-                                title = title,
-                                artist = artist,
-                                forceDownload = true
-                            )
-                        },
-                        onPlayOffline = {
-                            startOfflinePlayback {
-                                offlinePlayer.playSong(existingFile)
-                            }
-                        }
-                    )
-                }
-            },
-            onSuccess = { displayTitle ->
-                if (!activity.isFinishing && !activity.isDestroyed && !isCoordinatorDestroyed) {
-                    Toast.makeText(activity, "Selesai unduh: $displayTitle", Toast.LENGTH_LONG).show()
-                }
-                if (::offlinePlayer.isInitialized && !isCoordinatorDestroyed) {
-                    offlinePlayer.setPlaylist(FileUtils.getOfflineAudioFiles())
-                }
-            },
-            onPartialSuccess = { _, savedFileName, warning ->
-                if (!activity.isFinishing && !activity.isDestroyed && !isCoordinatorDestroyed) {
-                    Toast.makeText(
-                        activity,
-                        "Lagu & lirik tersimpan ($savedFileName), namun konversi MP3 gagal: $warning",
-                        Toast.LENGTH_LONG
-                    ).show()
-                }
-                if (::offlinePlayer.isInitialized && !isCoordinatorDestroyed) {
-                    offlinePlayer.setPlaylist(FileUtils.getOfflineAudioFiles())
-                }
-            },
-            onError = { _, error ->
-                if (!activity.isFinishing && !activity.isDestroyed && !isCoordinatorDestroyed) {
-                    showDownloadError(error)
-                }
-            }
-        )
-    }
-
-    private fun showDownloadError(error: String) {
-        if (isPermissionDeniedError(error) && shouldOfferAllFilesAccess()) {
-            dialogManager.showAllFilesAccessPromptDialog(
-                reason = "File lama dengan nama yang sama di folder Download/YTMusic2 dimiliki instalasi sebelumnya. Aktifkan Akses Semua File untuk menimpanya.",
-                onOpenSettings = { launchAllFilesAccessSettings(reopenOfflineOnReturn = false) }
-            )
-        } else {
-            Toast.makeText(activity, error, Toast.LENGTH_LONG).show()
-        }
-    }
-
-    fun showOfflineFiles() {
-        val files = FileUtils.getOfflineAudioFiles()
-        offlinePlayer.setPlaylist(files)
-
-        dialogManager.showOfflineFilesDialog(
-            files = files,
-            storagePath = FileUtils.getDownloadDir().absolutePath,
-            hasLyricsPredicate = { file -> LyricsRepository.hasLocalLyrics(file) },
-            onSelectFileIndex = { which ->
-                showFileActions(which, files)
-            },
-            onBatchDeleteClicked = {
-                dialogManager.showBatchDeleteDialog(
-                    files = files,
-                    hasLyricsPredicate = { file -> LyricsRepository.hasLocalLyrics(file) },
-                    onConfirmBatchDelete = { selectedFiles ->
-                        performBatchDelete(selectedFiles)
-                    }
-                )
-            },
-            onOpenFolder = {
-                FileUtils.openDownloadFolder(activity)
-            },
-            onRequestAllFilesAccess = if (shouldOfferAllFilesAccess()) {
-                { launchAllFilesAccessSettings(reopenOfflineOnReturn = true) }
-            } else {
-                null
-            }
-        )
-    }
-
-    private fun showFileActions(index: Int, files: List<File>) {
-        if (index !in files.indices) return
-        val file = files[index]
-        val hasLyrics = LyricsRepository.hasLocalLyrics(file)
-
-        dialogManager.showFileActionDialog(
-            file = file,
-            hasLyrics = hasLyrics,
-            onPlay = {
-                startOfflinePlayback {
-                    offlinePlayer.playSongAtIndex(index, files)
-                }
-                Toast.makeText(activity, "Memutar: ${file.name}", Toast.LENGTH_SHORT).show()
-            },
-            onOpenWith = {
-                FileUtils.openFileWithExternalApp(activity, file)
-            },
-            onShare = {
-                FileUtils.shareFile(activity, file)
-            },
-            onDownloadLyrics = {
-                if (!activity.isFinishing && !activity.isDestroyed && !isCoordinatorDestroyed) {
-                    Toast.makeText(activity, "Mencari lirik untuk ${file.nameWithoutExtension}...", Toast.LENGTH_SHORT).show()
-                }
-                LyricsRepository.getLyricsAsync(
-                    title = file.nameWithoutExtension,
-                    offlineFile = file,
-                    ignoreLocalCache = true
-                ) { result ->
-                    if (activity.isFinishing || activity.isDestroyed || isCoordinatorDestroyed) {
-                        return@getLyricsAsync
-                    }
-                    if (result != null && result.rawLrc.isNotBlank()) {
-                        syncedLyricsSession.onLocalLyricsSavedForOfflineFile(file)
-                        val statusMsg = if (result.isSynced) {
-                            "Lirik karaoke (.lrc) tersimpan di YTMusic2/Lyrics"
-                        } else {
-                            "Lirik teks tersimpan di YTMusic2/Lyrics"
-                        }
-                        Toast.makeText(activity, statusMsg, Toast.LENGTH_SHORT).show()
-                    } else {
-                        Toast.makeText(activity, "Lirik tidak ditemukan di LRCLIB", Toast.LENGTH_SHORT).show()
-                    }
-                }
-            },
-            onDeleteLyricsOnly = {
-                if (LyricsRepository.deleteLocalLyrics(file)) {
-                    syncedLyricsSession.onLocalLyricsDeletedForOfflineFile(file)
-                    Toast.makeText(activity, "File lirik (.lrc) dihapus", Toast.LENGTH_SHORT).show()
-                } else {
-                    Toast.makeText(activity, "File lirik tidak ditemukan", Toast.LENGTH_SHORT).show()
-                }
-            },
-            onDelete = {
-                confirmDelete(file)
-            }
-        )
-    }
-
-    private fun confirmDelete(file: File) {
-        dialogManager.showDeleteConfirmDialog(file) {
-            if (offlinePlayer.currentSong?.absolutePath == file.absolutePath) {
-                offlinePlayer.stop()
-            }
-            if (FileUtils.deleteSongAndCompanions(file)) {
-                LyricsRepository.deleteLocalLyrics(file)
-                Toast.makeText(activity, "Lagu & file pendamping dihapus", Toast.LENGTH_SHORT).show()
-                showOfflineFiles()
-            } else if (shouldOfferAllFilesAccess()) {
-                dialogManager.showAllFilesAccessPromptDialog(
-                    reason = "File '${file.name}' tidak dapat dihapus karena berasal dari instalasi sebelumnya atau aplikasi lain. Aktifkan Akses Semua File untuk mengelolanya.",
-                    onOpenSettings = { launchAllFilesAccessSettings(reopenOfflineOnReturn = true) }
-                )
-            } else {
-                Toast.makeText(activity, "Gagal menghapus file", Toast.LENGTH_SHORT).show()
-            }
-        }
-    }
-
-    private fun performBatchDelete(selectedFiles: List<File>) {
-        if (selectedFiles.isEmpty()) return
-
-        val activePath = offlinePlayer.currentSong?.absolutePath
-        if (activePath != null && selectedFiles.any { it.absolutePath == activePath }) {
-            offlinePlayer.stop()
-        }
-
-        var deletedCount = 0
-        for (file in selectedFiles) {
-            if (FileUtils.deleteSongAndCompanions(file)) {
-                LyricsRepository.deleteLocalLyrics(file)
-                deletedCount++
-            }
-        }
-
-        val remainingFiles = FileUtils.getOfflineAudioFiles()
-        offlinePlayer.setPlaylist(remainingFiles)
-
-        if (deletedCount > 0) {
-            Toast.makeText(
-                activity,
-                "Berhasil menghapus $deletedCount lagu beserta atributnya",
-                Toast.LENGTH_SHORT
-            ).show()
-        } else if (shouldOfferAllFilesAccess()) {
-            dialogManager.showAllFilesAccessPromptDialog(
-                reason = "Sebagian file lama tidak dapat dihapus tanpa izin Akses Semua File pada Android 11+. Aktifkan izin di Pengaturan lalu coba lagi.",
-                onOpenSettings = { launchAllFilesAccessSettings(reopenOfflineOnReturn = true) }
-            )
-        } else {
-            Toast.makeText(activity, "Gagal menghapus file terpilih", Toast.LENGTH_SHORT).show()
-        }
-
-        if (remainingFiles.isNotEmpty()) {
-            showOfflineFiles()
-        }
-    }
+    fun showOfflineFiles() = offlineLibraryWorkflow.showOfflineFiles()
 
     private fun emitPlaybackNotification(payload: PlaybackNotificationPayload) {
         if (isCoordinatorDestroyed) return
@@ -1102,138 +1091,6 @@ class AppCoordinator(private val activity: AppCompatActivity) {
         }
     }
 
-    private fun handleSmartAutoDownloadCandidate(
-        candidate: AutoDownloadCandidate,
-        mode: SmartAutoDownloadMode
-    ) {
-        if (activity.isFinishing || activity.isDestroyed || mode == SmartAutoDownloadMode.OFF) {
-            return
-        }
-        if (!inFlightSmartDownloadCheckKeys.add(candidate.trackKey)) {
-            return
-        }
-
-        kotlin.concurrent.thread(name = "ytm-smart-dl-check") {
-            val alreadyDownloaded = try {
-                downloader.findDuplicateFile(candidate.title) != null ||
-                    (candidate.artist.isNotBlank() &&
-                        downloader.findDuplicateFile("${candidate.artist} - ${candidate.title}") != null)
-            } catch (_: Exception) {
-                false
-            }
-
-            activity.runOnUiThread {
-                inFlightSmartDownloadCheckKeys.remove(candidate.trackKey)
-                if (alreadyDownloaded || activity.isFinishing || activity.isDestroyed) {
-                    return@runOnUiThread
-                }
-
-                if (mode == SmartAutoDownloadMode.AUTO && PermissionHelper.hasStoragePermission(activity)) {
-                    listeningStats.markAutoDownloadPromptShown(candidate.trackKey)
-                    startSmartAutoDownload(candidate, isAutomatic = true)
-                } else {
-                    if (isSmartDownloadDialogShowing) return@runOnUiThread
-                    isSmartDownloadDialogShowing = true
-                    listeningStats.markAutoDownloadPromptShown(candidate.trackKey)
-                    dialogManager.showSmartAutoDownloadDialog(
-                        title = candidate.title,
-                        artist = candidate.artist,
-                        playCount = candidate.playCount,
-                        onDownloadNow = { startSmartAutoDownload(candidate, isAutomatic = false) },
-                        onLater = {},
-                        onNeverForTrack = {
-                            listeningStats.dismissAutoDownloadForTrack(candidate.trackKey)
-                            Toast.makeText(
-                                activity,
-                                "Pengingat unduhan dimatikan untuk lagu ini",
-                                Toast.LENGTH_SHORT
-                            ).show()
-                        },
-                        onDismissed = { isSmartDownloadDialogShowing = false }
-                    )
-                }
-            }
-        }
-    }
-
-    private fun startSmartAutoDownload(
-        candidate: AutoDownloadCandidate,
-        isAutomatic: Boolean,
-        forceDownload: Boolean = false
-    ) {
-        if (!PermissionHelper.hasStoragePermission(activity)) {
-            pendingSmartDownloadCandidate = candidate
-            PermissionHelper.requestStoragePermission(activity)
-            return
-        }
-
-        val capturedVideoId = candidate.videoId
-        val capturedTitle = candidate.title
-        val capturedArtist = candidate.artist
-
-        downloader.downloadSong(
-            videoId = capturedVideoId,
-            title = capturedTitle,
-            artist = capturedArtist,
-            forceDownload = forceDownload,
-            onStart = { displayTitle ->
-                if (!activity.isFinishing && !activity.isDestroyed && !isCoordinatorDestroyed) {
-                    val prefix = if (isAutomatic) "Smart Auto-Download: mulai mengunduh" else "Mulai mengunduh"
-                    Toast.makeText(activity, "$prefix $displayTitle", Toast.LENGTH_SHORT).show()
-                }
-            },
-            onQueued = { displayTitle, queuePosition ->
-                if (!activity.isFinishing && !activity.isDestroyed && !isCoordinatorDestroyed) {
-                    Toast.makeText(activity, "Ditambahkan ke antrean (#$queuePosition): $displayTitle", Toast.LENGTH_SHORT).show()
-                }
-            },
-            onDuplicateFound = { existingFile ->
-                if (!isAutomatic && !activity.isFinishing && !activity.isDestroyed && !isCoordinatorDestroyed) {
-                    dialogManager.showDuplicateConfirmDialog(
-                        existingFile = existingFile,
-                        onRedownload = {
-                            startSmartAutoDownload(
-                                candidate = candidate,
-                                isAutomatic = false,
-                                forceDownload = true
-                            )
-                        },
-                        onPlayOffline = {
-                            startOfflinePlayback {
-                                offlinePlayer.playSong(existingFile)
-                            }
-                        }
-                    )
-                }
-            },
-            onSuccess = { displayTitle ->
-                if (!activity.isFinishing && !activity.isDestroyed && !isCoordinatorDestroyed) {
-                    Toast.makeText(activity, "Selesai unduh: $displayTitle", Toast.LENGTH_LONG).show()
-                }
-                if (::offlinePlayer.isInitialized && !isCoordinatorDestroyed) {
-                    offlinePlayer.setPlaylist(FileUtils.getOfflineAudioFiles())
-                }
-            },
-            onPartialSuccess = { _, savedFileName, warning ->
-                if (!activity.isFinishing && !activity.isDestroyed && !isCoordinatorDestroyed) {
-                    Toast.makeText(
-                        activity,
-                        "Lagu & lirik tersimpan ($savedFileName), namun konversi MP3 gagal: $warning",
-                        Toast.LENGTH_LONG
-                    ).show()
-                }
-                if (::offlinePlayer.isInitialized && !isCoordinatorDestroyed) {
-                    offlinePlayer.setPlaylist(FileUtils.getOfflineAudioFiles())
-                }
-            },
-            onError = { _, error ->
-                if (!isAutomatic && !activity.isFinishing && !activity.isDestroyed && !isCoordinatorDestroyed) {
-                    showDownloadError(error)
-                }
-            }
-        )
-    }
-
     private fun OfflinePlayerManager.toTrackSnapshot(): OfflineTrackSnapshot? {
         val song = currentSong ?: return null
         return OfflineTrackSnapshot(
@@ -1308,50 +1165,13 @@ class AppCoordinator(private val activity: AppCompatActivity) {
         }
         if (::viewController.isInitialized) {
             viewController.updateSleepTimerButton(sleepTimerRemainingMs)
-            viewController.setShowAllFilesAccessOption(shouldOfferAllFilesAccess())
         }
         if (::streamOptimizer.isInitialized) {
             streamOptimizer.setWindowFocused(activity.hasWindowFocus())
         }
-        if (pendingAllFilesAccessReturn) {
-            pendingAllFilesAccessReturn = false
-            val shouldReopenOffline = reopenOfflineDialogAfterAllFilesAccess
-            reopenOfflineDialogAfterAllFilesAccess = false
-            if (PermissionHelper.hasAllFilesAccess()) {
-                if (::offlinePlayer.isInitialized && !isCoordinatorDestroyed) {
-                    offlinePlayer.setPlaylist(FileUtils.getOfflineAudioFiles())
-                }
-                kotlin.concurrent.thread(name = "ytm-cover-cleanup-post-perm") {
-                    try {
-                        FileUtils.moveStrayThumbnailsToCoversDir()
-                    } catch (_: Exception) {}
-                }
-                Toast.makeText(activity, "Akses semua file aktif — daftar lagu offline diperbarui.", Toast.LENGTH_SHORT).show()
-                if (shouldReopenOffline) {
-                    showOfflineFiles()
-                }
-            }
+        if (::offlineLibraryWorkflow.isInitialized) {
+            offlineLibraryWorkflow.onActivityResumed()
         }
-    }
-
-    private fun shouldOfferAllFilesAccess(): Boolean =
-        !PermissionHelper.hasAllFilesAccess() && PermissionHelper.canRequestAllFilesAccess(activity)
-
-    private fun launchAllFilesAccessSettings(reopenOfflineOnReturn: Boolean) {
-        val opened = PermissionHelper.requestAllFilesAccess(activity)
-        if (opened) {
-            pendingAllFilesAccessReturn = true
-            reopenOfflineDialogAfterAllFilesAccess = reopenOfflineOnReturn
-        } else {
-            Toast.makeText(activity, "Pengaturan Akses Semua File tidak tersedia di perangkat ini", Toast.LENGTH_SHORT).show()
-        }
-    }
-
-    private fun isPermissionDeniedError(error: String): Boolean {
-        val lower = error.lowercase(Locale.US)
-        return lower.contains("permission denied") ||
-            lower.contains("eacces") ||
-            lower.contains("operation not permitted")
     }
 
     fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -1418,6 +1238,9 @@ class AppCoordinator(private val activity: AppCompatActivity) {
         }
         if (::syncedLyricsSession.isInitialized) {
             syncedLyricsSession.destroy()
+        }
+        if (::offlineLibraryWorkflow.isInitialized) {
+            offlineLibraryWorkflow.destroy()
         }
         if (::listeningStats.isInitialized) {
             listeningStats.shutdown(flushSync = true)
@@ -1508,19 +1331,9 @@ class AppCoordinator(private val activity: AppCompatActivity) {
             }
             return
         }
-        if (requestCode == PermissionHelper.STORAGE_PERMISSION_REQUEST) {
-            if (grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
-                val pending = pendingSmartDownloadCandidate
-                pendingSmartDownloadCandidate = null
-                if (pending != null) {
-                    startSmartAutoDownload(pending, isAutomatic = false)
-                } else {
-                    startDownloadProcess()
-                }
-            } else {
-                pendingSmartDownloadCandidate = null
-                Toast.makeText(activity, "Izin penyimpanan ditolak", Toast.LENGTH_SHORT).show()
-            }
+        if (requestCode == PermissionHelper.STORAGE_PERMISSION_REQUEST && ::offlineLibraryWorkflow.isInitialized) {
+            val granted = grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED
+            offlineLibraryWorkflow.onStoragePermissionResult(granted)
         }
     }
 }
