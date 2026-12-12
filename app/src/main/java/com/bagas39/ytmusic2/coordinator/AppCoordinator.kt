@@ -19,7 +19,12 @@ import com.bagas39.ytmusic2.MusicBackgroundService
 import com.bagas39.ytmusic2.R
 import com.bagas39.ytmusic2.audiofx.AudioFxManager
 import com.bagas39.ytmusic2.downloader.SongDownloader
+import com.bagas39.ytmusic2.lyrics.LyricsDataPort
 import com.bagas39.ytmusic2.lyrics.LyricsRepository
+import com.bagas39.ytmusic2.lyrics.LyricsSurfacePort
+import com.bagas39.ytmusic2.lyrics.LyricsTrackContext
+import com.bagas39.ytmusic2.lyrics.LyricsTrackMetaPayload
+import com.bagas39.ytmusic2.lyrics.SyncedLyricsSession
 import com.bagas39.ytmusic2.player.AudioFocusChange
 import com.bagas39.ytmusic2.player.AudioQuality
 import com.bagas39.ytmusic2.player.OfflinePlaybackPort
@@ -36,7 +41,6 @@ import com.bagas39.ytmusic2.stats.SmartAutoDownloadMode
 import com.bagas39.ytmusic2.stats.StatsTimeWindow
 import com.bagas39.ytmusic2.webview.StreamMediaOptimizer
 import com.bagas39.ytmusic2.ui.dialog.AppDialogManager
-import com.bagas39.ytmusic2.ui.view.LyricsUiState
 import com.bagas39.ytmusic2.ui.view.PlayerViewController
 import com.bagas39.ytmusic2.util.FileUtils
 import com.bagas39.ytmusic2.util.FormatUtils
@@ -58,14 +62,10 @@ class AppCoordinator(private val activity: AppCompatActivity) {
     private lateinit var viewController: PlayerViewController
     private lateinit var dialogManager: AppDialogManager
     private lateinit var playbackSession: PlaybackSession
+    private lateinit var syncedLyricsSession: SyncedLyricsSession
 
     private var sleepTimer: CountDownTimer? = null
     private var sleepTimerRemainingMs: Long = 0L
-    private var lastLoadedLyricsKey: String = ""
-    private var lastLoadedLyricsDurationSec: Long = 0L
-    private var lastLoadedLyricsReady: Boolean = false
-    private var lastLoadedLyricsIsManual: Boolean = false
-    private var lyricsRequestSeq: Long = 0L
     private var selectedWrappedWindow: StatsTimeWindow = StatsTimeWindow.LAST_7_DAYS
     private var isSmartDownloadDialogShowing: Boolean = false
     private var pendingSmartDownloadCandidate: AutoDownloadCandidate? = null
@@ -269,6 +269,103 @@ class AppCoordinator(private val activity: AppCompatActivity) {
             }
         )
 
+        syncedLyricsSession = SyncedLyricsSession(
+            data = object : LyricsDataPort {
+                override fun sanitizeTitleAndArtist(rawTitle: String, rawArtist: String): Pair<String, String> =
+                    LyricsRepository.sanitizeTitleAndArtist(rawTitle, rawArtist)
+
+                override fun hasLocalLyrics(offlineFile: File): Boolean =
+                    LyricsRepository.hasLocalLyrics(offlineFile)
+
+                override fun fetchLyricsAsync(
+                    title: String,
+                    artist: String,
+                    durationMs: Long,
+                    offlineFile: File?,
+                    ignoreLocalCache: Boolean,
+                    onResult: (com.bagas39.ytmusic2.lyrics.LyricsResult?) -> Unit
+                ) {
+                    LyricsRepository.getLyricsAsync(
+                        title = title,
+                        artist = artist,
+                        durationMs = durationMs,
+                        offlineFile = offlineFile,
+                        ignoreLocalCache = ignoreLocalCache,
+                        onResult = onResult
+                    )
+                }
+            },
+            surface = object : LyricsSurfacePort {
+                override fun currentTrack(): LyricsTrackContext {
+                    val offlineSong = if (::offlinePlayer.isInitialized && offlinePlayer.isOfflineActive) {
+                        offlinePlayer.currentSong
+                    } else {
+                        null
+                    }
+                    return if (offlineSong != null) {
+                        LyricsTrackContext(
+                            title = offlineSong.nameWithoutExtension,
+                            artist = "",
+                            durationMs = offlinePlayer.currentDurationMs,
+                            isPlaying = offlinePlayer.isPlaying,
+                            positionMs = offlinePlayer.currentPositionMs,
+                            artworkSource = offlineSong.absolutePath,
+                            offlineFile = offlineSong
+                        )
+                    } else {
+                        val online = playbackSession.currentOnlineTrack
+                        LyricsTrackContext(
+                            title = online.title,
+                            artist = online.artist,
+                            durationMs = online.durationMs,
+                            isPlaying = online.isPlaying,
+                            positionMs = online.positionMs,
+                            artworkSource = online.artworkUrl,
+                            offlineFile = null
+                        )
+                    }
+                }
+
+                override fun isAnyLyricsSurfaceVisible(): Boolean =
+                    ::viewController.isInitialized &&
+                        (viewController.isLyricsSheetVisible || viewController.isAmbientModeVisible)
+
+                override fun isActive(): Boolean = !isCoordinatorDestroyed && !activity.isDestroyed
+
+                override fun updateTrackMeta(meta: LyricsTrackMetaPayload) {
+                    if (::viewController.isInitialized) {
+                        viewController.updateLyricsTrackMeta(
+                            title = meta.title,
+                            artist = meta.artist,
+                            isPlaying = meta.isPlaying,
+                            positionMs = meta.positionMs,
+                            durationMs = meta.durationMs,
+                            artworkSource = meta.artworkSource,
+                            isOfflineMode = meta.isOfflineMode
+                        )
+                    }
+                }
+
+                override fun updatePlaybackProgress(positionMs: Long, durationMs: Long) {
+                    if (::viewController.isInitialized) {
+                        viewController.updateLyricsPlaybackProgress(positionMs, durationMs)
+                    }
+                }
+
+                override fun setUiState(state: com.bagas39.ytmusic2.ui.view.LyricsUiState) {
+                    if (::viewController.isInitialized) {
+                        viewController.setLyricsUiState(state)
+                    }
+                }
+
+                override fun setOfflineHasLocalLyrics(hasLyrics: Boolean) {
+                    if (::viewController.isInitialized) {
+                        viewController.setOfflineHasLocalLyrics(hasLyrics)
+                    }
+                }
+            }
+        )
+
         downloader = SongDownloader(activity).apply {
             audioQuality = initialQuality
             init(onInitFailed = { error ->
@@ -332,7 +429,7 @@ class AppCoordinator(private val activity: AppCompatActivity) {
                 activity.runOnUiThread {
                     if (isCoordinatorDestroyed || activity.isDestroyed) return@runOnUiThread
                     if (playbackSession.onOnlineTitleDetected(title)) {
-                        syncLyricsMetaToView()
+                        syncedLyricsSession.onOnlineTitleDetected()
                     }
                 }
             }
@@ -359,21 +456,11 @@ class AppCoordinator(private val activity: AppCompatActivity) {
                         durationMs = metadata.durationMs,
                         videoId = webManager.getCurrentVideoId()
                     )
-                    syncLyricsMetaToView()
-                    if (!outcome.switchedFromOffline) {
-                        if (outcome.trackChanged) {
-                            lastLoadedLyricsIsManual = false
-                        }
-                        val shouldRefreshLyrics = (viewController.isLyricsSheetVisible || viewController.isAmbientModeVisible) &&
-                            (outcome.trackChanged || (metadata.durationMs > 0L && lastLoadedLyricsDurationSec == 0L && !lastLoadedLyricsIsManual))
-                        if (shouldRefreshLyrics) {
-                            loadLyricsForCurrentTrack(forceRefresh = false)
-                        } else if (outcome.trackChanged) {
-                            ++lyricsRequestSeq
-                        }
-                    } else if (viewController.isLyricsSheetVisible || viewController.isAmbientModeVisible) {
-                        loadLyricsForCurrentTrack(forceRefresh = false)
-                    }
+                    syncedLyricsSession.onOnlineTrackStateChanged(
+                        trackChanged = outcome.trackChanged,
+                        switchedFromOffline = outcome.switchedFromOffline,
+                        durationMs = metadata.durationMs
+                    )
                 }
             }
             onPlaybackProgressChanged = { posMs, durMs ->
@@ -381,14 +468,7 @@ class AppCoordinator(private val activity: AppCompatActivity) {
                     if (isCoordinatorDestroyed || activity.isDestroyed) return@runOnUiThread
                     if (playbackSession.onOnlineProgressChanged(posMs, durMs)) {
                         listeningStats.onOnlinePlaybackProgress(posMs, durMs)
-                        viewController.updateLyricsPlaybackProgress(posMs, durMs)
-                        if (durMs > 0L && (viewController.isLyricsSheetVisible || viewController.isAmbientModeVisible) &&
-                            playbackSession.currentOnlineTrack.title.isNotBlank() &&
-                            lastLoadedLyricsDurationSec == 0L &&
-                            !lastLoadedLyricsIsManual
-                        ) {
-                            loadLyricsForCurrentTrack(forceRefresh = false)
-                        }
+                        syncedLyricsSession.onOnlineProgressChanged(posMs, durMs)
                     }
                 }
             }
@@ -427,11 +507,7 @@ class AppCoordinator(private val activity: AppCompatActivity) {
                 }
                 viewController.showOfflinePlayer(file.nameWithoutExtension, durationMs)
                 viewController.updatePlayPauseButton(actuallyPlaying)
-                viewController.setOfflineHasLocalLyrics(LyricsRepository.hasLocalLyrics(file))
-                syncLyricsMetaToView()
-                if (viewController.isLyricsSheetVisible || viewController.isAmbientModeVisible) {
-                    loadLyricsForCurrentTrack(forceRefresh = false)
-                }
+                syncedLyricsSession.onOfflineTrackPrepared(file)
             }
             onPlaybackStateChanged = stateChanged@{ isPlaying ->
                 val result = playbackSession.onOfflinePlaybackStateChanged(
@@ -448,18 +524,18 @@ class AppCoordinator(private val activity: AppCompatActivity) {
                     durationMs = offlinePlayer.currentDurationMs
                 )
                 viewController.updatePlayPauseButton(isPlaying)
-                syncLyricsMetaToView()
+                syncedLyricsSession.onOfflinePlaybackStateChanged()
             }
             onProgressTick = { currentMs, totalMs ->
                 viewController.updateProgress(currentMs)
                 if (offlinePlayer.isOfflineActive) {
                     listeningStats.onOfflinePlaybackProgress(currentMs.toLong(), totalMs.toLong())
-                    viewController.updateLyricsPlaybackProgress(currentMs.toLong(), totalMs.toLong())
+                    syncedLyricsSession.onOfflineProgressChanged(currentMs.toLong(), totalMs.toLong())
                 }
             }
             onTrackPositionReset = { pos ->
                 viewController.updateProgress(pos.toInt())
-                viewController.updateLyricsPlaybackProgress(pos, offlinePlayer.currentDurationMs)
+                syncedLyricsSession.onOfflineProgressChanged(pos, offlinePlayer.currentDurationMs)
                 playbackSession.onOfflineTrackPositionReset(pos, offlinePlayer.toTrackSnapshot())
             }
             onPlayerStopped = {
@@ -473,15 +549,7 @@ class AppCoordinator(private val activity: AppCompatActivity) {
                 }
                 if (!isCoordinatorDestroyed) {
                     viewController.hideOfflinePlayer()
-                    viewController.setOfflineHasLocalLyrics(false)
-                    syncLyricsMetaToView()
-                    if (viewController.isLyricsSheetVisible || viewController.isAmbientModeVisible) {
-                        lastLoadedLyricsKey = ""
-                        lastLoadedLyricsDurationSec = 0L
-                        lastLoadedLyricsReady = false
-                        lastLoadedLyricsIsManual = false
-                        loadLyricsForCurrentTrack(forceRefresh = false)
-                    }
+                    syncedLyricsSession.onOfflinePlayerStopped()
                 }
             }
             onError = { msg ->
@@ -502,9 +570,9 @@ class AppCoordinator(private val activity: AppCompatActivity) {
         viewController.onNextClicked = { handleNext() }
         viewController.onDownloadClicked = { startDownloadProcess() }
         viewController.onLyricsClicked = { openLyricsSheet() }
-        viewController.onLyricsRetryClicked = { loadLyricsForCurrentTrack(forceRefresh = true) }
+        viewController.onLyricsRetryClicked = { syncedLyricsSession.retryCurrentTrack() }
         viewController.onLyricsManualSearch = { queryTitle, queryArtist ->
-            loadLyricsCustomQuery(queryTitle, queryArtist)
+            syncedLyricsSession.searchCustomQuery(queryTitle, queryArtist)
         }
         viewController.onLyricsSeekTo = { positionMs -> handleSeekTo(positionMs) }
         viewController.onAudioFxClicked = {
@@ -621,199 +689,19 @@ class AppCoordinator(private val activity: AppCompatActivity) {
         if (result.isOffline) {
             viewController.updateProgress(result.positionMs.toInt())
         }
-        viewController.updateLyricsPlaybackProgress(result.positionMs, result.durationMs)
-    }
-
-    private fun syncLyricsMetaToView() {
-        val offlineSong = if (offlinePlayer.isOfflineActive) offlinePlayer.currentSong else null
-        if (offlineSong != null) {
-            val (cleanTitle, cleanArtist) = LyricsRepository.sanitizeTitleAndArtist(
-                offlineSong.nameWithoutExtension,
-                ""
-            )
-            viewController.updateLyricsTrackMeta(
-                title = cleanTitle.ifBlank { offlineSong.nameWithoutExtension },
-                artist = cleanArtist,
-                isPlaying = offlinePlayer.isPlaying,
-                positionMs = offlinePlayer.currentPositionMs,
-                durationMs = offlinePlayer.currentDurationMs,
-                artworkSource = offlineSong.absolutePath,
-                isOfflineMode = true
-            )
-        } else {
-            val online = playbackSession.currentOnlineTrack
-            viewController.updateLyricsTrackMeta(
-                title = online.title,
-                artist = online.artist,
-                isPlaying = online.isPlaying,
-                positionMs = online.positionMs,
-                durationMs = online.durationMs,
-                artworkSource = online.artworkUrl,
-                isOfflineMode = false
-            )
-        }
+        syncedLyricsSession.onPlaybackProgressUpdated(result.positionMs, result.durationMs)
     }
 
     private fun openLyricsSheet() {
-        syncLyricsMetaToView()
+        syncedLyricsSession.syncTrackMeta()
         viewController.showLyricsSheet()
-        loadLyricsForCurrentTrack(forceRefresh = false)
+        syncedLyricsSession.onSurfaceOpened()
     }
 
     private fun openAmbientMode() {
-        syncLyricsMetaToView()
+        syncedLyricsSession.syncTrackMeta()
         viewController.showAmbientMode()
-        loadLyricsForCurrentTrack(forceRefresh = false)
-    }
-
-    private fun loadLyricsForCurrentTrack(forceRefresh: Boolean) {
-        val offlineSong = if (offlinePlayer.isOfflineActive) offlinePlayer.currentSong else null
-        val isOffline = offlineSong != null
-        val online = playbackSession.currentOnlineTrack
-        val rawTitle = if (isOffline) offlineSong!!.nameWithoutExtension else online.title
-        val rawArtist = if (isOffline) "" else online.artist
-        val durationMs = if (isOffline) offlinePlayer.currentDurationMs else online.durationMs
-        val durationSec = if (durationMs > 0L) durationMs / 1000L else 0L
-
-        if (rawTitle.isBlank()) {
-            lastLoadedLyricsKey = ""
-            lastLoadedLyricsDurationSec = 0L
-            lastLoadedLyricsReady = false
-            lastLoadedLyricsIsManual = false
-            viewController.setLyricsUiState(LyricsUiState.Idle)
-            return
-        }
-
-        val trackKey = "$isOffline|${offlineSong?.absolutePath.orEmpty()}|$rawTitle|$rawArtist"
-        val isSameTrack = trackKey == lastLoadedLyricsKey
-        val needsDurationUpgrade = !isOffline && isSameTrack && !lastLoadedLyricsIsManual &&
-            lastLoadedLyricsDurationSec == 0L && durationSec > 0L
-        if (!forceRefresh && isSameTrack && !needsDurationUpgrade) {
-            return
-        }
-
-        if (forceRefresh || !isSameTrack) {
-            lastLoadedLyricsIsManual = false
-        }
-        val hadReadyLyrics = !forceRefresh && isSameTrack && lastLoadedLyricsReady
-        val (cleanTitle, cleanArtist) = LyricsRepository.sanitizeTitleAndArtist(rawTitle, rawArtist)
-        val displayTitle = cleanTitle.ifBlank { rawTitle }
-        val displayArtist = cleanArtist.ifBlank { rawArtist }
-        val requestId = ++lyricsRequestSeq
-        lastLoadedLyricsKey = trackKey
-        lastLoadedLyricsDurationSec = durationSec
-        if (!hadReadyLyrics) {
-            lastLoadedLyricsReady = false
-            viewController.setLyricsUiState(LyricsUiState.Loading(displayTitle, displayArtist))
-        }
-
-        LyricsRepository.getLyricsAsync(
-            title = rawTitle,
-            artist = rawArtist,
-            durationMs = durationMs,
-            offlineFile = offlineSong,
-            ignoreLocalCache = forceRefresh || needsDurationUpgrade
-        ) { result ->
-            if (requestId != lyricsRequestSeq || isCoordinatorDestroyed || activity.isDestroyed) return@getLyricsAsync
-            if (result != null && result.lines.isNotEmpty()) {
-                lastLoadedLyricsKey = trackKey
-                lastLoadedLyricsDurationSec = durationSec
-                lastLoadedLyricsReady = true
-                val isSaved = offlineSong != null && LyricsRepository.hasLocalLyrics(offlineSong)
-                if (offlineSong != null) {
-                    viewController.setOfflineHasLocalLyrics(isSaved)
-                }
-                viewController.setLyricsUiState(
-                    LyricsUiState.Ready(
-                        result = result,
-                        isOfflineMode = isOffline,
-                        isSavedLocally = isSaved
-                    )
-                )
-            } else if (!needsDurationUpgrade || !hadReadyLyrics) {
-                // Keep track key/duration cached on miss so progress ticks do not loop HTTP lookups.
-                lastLoadedLyricsKey = trackKey
-                lastLoadedLyricsDurationSec = durationSec
-                lastLoadedLyricsReady = false
-                viewController.setLyricsUiState(
-                    LyricsUiState.NotFound(
-                        title = displayTitle,
-                        artist = displayArtist,
-                        reason = "Lirik tidak ditemukan di penyimpanan lokal maupun penyedia daring."
-                    )
-                )
-            }
-        }
-    }
-
-    private fun loadLyricsCustomQuery(queryTitle: String, queryArtist: String) {
-        val trimmedTitle = queryTitle.trim()
-        val trimmedArtist = queryArtist.trim()
-        if (trimmedTitle.isBlank()) return
-
-        val offlineSong = if (offlinePlayer.isOfflineActive) offlinePlayer.currentSong else null
-        val isOffline = offlineSong != null
-        val capturedOnline = playbackSession.currentOnlineTrack
-        val capturedTrackTitle = if (isOffline) offlineSong!!.nameWithoutExtension else capturedOnline.title
-        val capturedTrackArtist = if (isOffline) "" else capturedOnline.artist
-        val capturedTrackKey = "$isOffline|${offlineSong?.absolutePath.orEmpty()}|$capturedTrackTitle|$capturedTrackArtist"
-        val durationMs = currentDurationMs
-        val requestId = ++lyricsRequestSeq
-
-        lastLoadedLyricsKey = capturedTrackKey
-        lastLoadedLyricsDurationSec = if (durationMs > 0L) durationMs / 1000L else 0L
-        lastLoadedLyricsReady = false
-        lastLoadedLyricsIsManual = true
-        viewController.setLyricsUiState(LyricsUiState.Loading(trimmedTitle, trimmedArtist))
-
-        LyricsRepository.getLyricsAsync(
-            title = trimmedTitle,
-            artist = trimmedArtist,
-            durationMs = durationMs,
-            offlineFile = offlineSong,
-            ignoreLocalCache = true
-        ) { result ->
-            if (requestId != lyricsRequestSeq || isCoordinatorDestroyed || activity.isDestroyed) return@getLyricsAsync
-            val liveOfflineSong = if (offlinePlayer.isOfflineActive) offlinePlayer.currentSong else null
-            val liveIsOffline = liveOfflineSong != null
-            val liveOnline = playbackSession.currentOnlineTrack
-            val liveTrackTitle = if (liveIsOffline) liveOfflineSong!!.nameWithoutExtension else liveOnline.title
-            val liveTrackArtist = if (liveIsOffline) "" else liveOnline.artist
-            val liveTrackKey = "$liveIsOffline|${liveOfflineSong?.absolutePath.orEmpty()}|$liveTrackTitle|$liveTrackArtist"
-            if (liveTrackKey != capturedTrackKey) return@getLyricsAsync
-
-            val resolvedDurationMs = if (currentDurationMs > 0L) currentDurationMs else durationMs
-            val resolvedDurationSec = if (resolvedDurationMs > 0L) resolvedDurationMs / 1000L else 0L
-            if (result != null && result.lines.isNotEmpty()) {
-                lastLoadedLyricsKey = capturedTrackKey
-                lastLoadedLyricsDurationSec = resolvedDurationSec
-                lastLoadedLyricsReady = true
-                lastLoadedLyricsIsManual = true
-                val isSaved = offlineSong != null && LyricsRepository.hasLocalLyrics(offlineSong)
-                if (offlineSong != null) {
-                    viewController.setOfflineHasLocalLyrics(isSaved)
-                }
-                viewController.setLyricsUiState(
-                    LyricsUiState.Ready(
-                        result = result,
-                        isOfflineMode = isOffline,
-                        isSavedLocally = isSaved
-                    )
-                )
-            } else {
-                lastLoadedLyricsKey = capturedTrackKey
-                lastLoadedLyricsDurationSec = resolvedDurationSec
-                lastLoadedLyricsReady = false
-                lastLoadedLyricsIsManual = true
-                viewController.setLyricsUiState(
-                    LyricsUiState.NotFound(
-                        title = trimmedTitle,
-                        artist = trimmedArtist,
-                        reason = "Tidak ada kecocokan lirik untuk kata kunci tersebut."
-                    )
-                )
-            }
-        }
+        syncedLyricsSession.onSurfaceOpened()
     }
 
     fun startDownloadProcess(forceDownload: Boolean = false) {
@@ -986,34 +874,13 @@ class AppCoordinator(private val activity: AppCompatActivity) {
                         return@getLyricsAsync
                     }
                     if (result != null && result.rawLrc.isNotBlank()) {
-                        kotlin.concurrent.thread(name = "ytm-lrc-save") {
-                            val lrcFile = FileUtils.getCompanionLrcFile(file)
-                            if (!lrcFile.exists()) {
-                                val fileDurationMs = LyricsRepository.extractAudioDurationMs(file)
-                                val stampedContent = LyricsRepository.formatLrcWithDurationTag(result.rawLrc, fileDurationMs)
-                                LyricsRepository.saveLrcToFile(stampedContent, lrcFile)
-                            }
-                            activity.runOnUiThread {
-                                if (activity.isFinishing || activity.isDestroyed || isCoordinatorDestroyed) {
-                                    return@runOnUiThread
-                                }
-                                if (::offlinePlayer.isInitialized && offlinePlayer.currentSong?.absolutePath == file.absolutePath) {
-                                    viewController.setOfflineHasLocalLyrics(true)
-                                    lastLoadedLyricsKey = ""
-                                    lastLoadedLyricsDurationSec = 0L
-                                    lastLoadedLyricsIsManual = false
-                                    if (viewController.isLyricsSheetVisible || viewController.isAmbientModeVisible) {
-                                        loadLyricsForCurrentTrack(forceRefresh = false)
-                                    }
-                                }
-                                val statusMsg = if (result.isSynced) {
-                                    "Lirik karaoke (.lrc) tersimpan di YTMusic2/Lyrics"
-                                } else {
-                                    "Lirik teks tersimpan di YTMusic2/Lyrics"
-                                }
-                                Toast.makeText(activity, statusMsg, Toast.LENGTH_SHORT).show()
-                            }
+                        syncedLyricsSession.onLocalLyricsSavedForOfflineFile(file)
+                        val statusMsg = if (result.isSynced) {
+                            "Lirik karaoke (.lrc) tersimpan di YTMusic2/Lyrics"
+                        } else {
+                            "Lirik teks tersimpan di YTMusic2/Lyrics"
                         }
+                        Toast.makeText(activity, statusMsg, Toast.LENGTH_SHORT).show()
                     } else {
                         Toast.makeText(activity, "Lirik tidak ditemukan di LRCLIB", Toast.LENGTH_SHORT).show()
                     }
@@ -1021,23 +888,7 @@ class AppCoordinator(private val activity: AppCompatActivity) {
             },
             onDeleteLyricsOnly = {
                 if (LyricsRepository.deleteLocalLyrics(file)) {
-                    if (offlinePlayer.currentSong?.absolutePath == file.absolutePath) {
-                        viewController.setOfflineHasLocalLyrics(false)
-                        lastLoadedLyricsKey = ""
-                        lastLoadedLyricsDurationSec = 0L
-                        lastLoadedLyricsIsManual = false
-                        val (cleanTitle, cleanArtist) = LyricsRepository.sanitizeTitleAndArtist(
-                            file.nameWithoutExtension,
-                            ""
-                        )
-                        viewController.setLyricsUiState(
-                            LyricsUiState.NotFound(
-                                title = cleanTitle.ifBlank { file.nameWithoutExtension },
-                                artist = cleanArtist,
-                                reason = "File lirik lokal telah dihapus. Ketuk Coba Lagi untuk mencari ulang."
-                            )
-                        )
-                    }
+                    syncedLyricsSession.onLocalLyricsDeletedForOfflineFile(file)
                     Toast.makeText(activity, "File lirik (.lrc) dihapus", Toast.LENGTH_SHORT).show()
                 } else {
                     Toast.makeText(activity, "File lirik tidak ditemukan", Toast.LENGTH_SHORT).show()
@@ -1564,6 +1415,9 @@ class AppCoordinator(private val activity: AppCompatActivity) {
         isActivityVisible = false
         if (::playbackSession.isInitialized) {
             playbackSession.destroy()
+        }
+        if (::syncedLyricsSession.isInitialized) {
+            syncedLyricsSession.destroy()
         }
         if (::listeningStats.isInitialized) {
             listeningStats.shutdown(flushSync = true)
