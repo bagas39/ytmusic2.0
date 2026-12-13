@@ -46,9 +46,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -117,45 +114,9 @@ class PlayerViewController(private val rootView: View) {
     private val mainContentContainer: ViewGroup? = rootView.findViewById(R.id.mainContentContainer)
     private val composeAmbientOverlay: ComposeView? = rootView.findViewById(R.id.composeAmbientOverlay)
 
-    private var offlineVisibleState by mutableStateOf(false)
-    private var offlineTitleState by mutableStateOf("Memutar File Offline")
-    private var offlineCurrentMsState by mutableIntStateOf(0)
-    private var offlineTotalMsState by mutableIntStateOf(1000)
-    private var sliderDragValueState by mutableFloatStateOf(0f)
-    private var isDraggingSliderState by mutableStateOf(false)
-    private var playPauseLabelState by mutableStateOf("Putar / Jeda")
-    private var sleepTimerRemainingMsState by mutableLongStateOf(0L)
-    private var isShuffleState by mutableStateOf(false)
-    private var repeatModeState by mutableStateOf(RepeatMode.OFF)
-
-    private var adSkipPopupVisibleState by mutableStateOf(false)
-    private var lastSkippedCountState by mutableIntStateOf(1)
-    private var lastSkippedSecondsState by mutableIntStateOf(15)
-    private var adSkipTotalCountState by mutableIntStateOf(0)
-    private var adSkipTotalSecondsState by mutableIntStateOf(0)
-    private var adSkipTriggerIdState by mutableIntStateOf(0)
-    private var controlMenuSheetVisibleState by mutableStateOf(false)
-    private var showAllFilesAccessOptionState by mutableStateOf(false)
-    private var shieldStatsSheetVisibleState by mutableStateOf(false)
-    private var dataSaverEnabledState by mutableStateOf(false)
-    private var audioQualityState by mutableStateOf(AudioQuality.AUTO)
-
-    private var lyricsSheetVisibleState by mutableStateOf(false)
-    private var lyricsContentState by mutableStateOf<LyricsUiState>(LyricsUiState.Idle)
-    private var lyricsTrackTitleState by mutableStateOf("")
-    private var lyricsTrackArtistState by mutableStateOf("")
-    private var lyricsPositionMsState by mutableLongStateOf(0L)
-    private var lyricsDurationMsState by mutableLongStateOf(0L)
-    private var lyricsIsPlayingState by mutableStateOf(false)
-    private var offlineHasLocalLyricsState by mutableStateOf(false)
-    private var audioFxSheetVisibleState by mutableStateOf(false)
-    private var audioFxState by mutableStateOf(AudioFxState())
-    private var wrappedSheetVisibleState by mutableStateOf(false)
-    private var wrappedSummaryState by mutableStateOf(emptyWrappedSummary())
-    private var ambientModeVisibleState by mutableStateOf(false)
-    private var ambientArtworkSourceState by mutableStateOf("")
-    private var ambientIsOfflineModeState by mutableStateOf(false)
-    private var isDockExpanded by mutableStateOf(true)
+    private val stateStore = PlayerUiStateStore()
+    internal var uiState by mutableStateOf(stateStore.state)
+        private set
 
     var onPreviousClicked: (() -> Unit)? = null
     var onPlayPauseClicked: (() -> Unit)? = null
@@ -190,28 +151,52 @@ class PlayerViewController(private val rootView: View) {
     var onRequestAllFilesAccessClicked: (() -> Unit)? = null
 
     val isOfflinePlayerVisible: Boolean
-        get() = offlineVisibleState
+        get() = uiState.offlineVisible
 
     val isLyricsSheetVisible: Boolean
-        get() = lyricsSheetVisibleState
+        get() = uiState.isLyricsSheetVisible
 
     val isAudioFxSheetVisible: Boolean
-        get() = audioFxSheetVisibleState
+        get() = uiState.isAudioFxSheetVisible
 
     val isControlMenuSheetVisible: Boolean
-        get() = controlMenuSheetVisibleState
+        get() = uiState.isControlMenuSheetVisible
 
     val isShieldStatsSheetVisible: Boolean
-        get() = shieldStatsSheetVisibleState
+        get() = uiState.isShieldStatsSheetVisible
 
     val isWrappedSheetVisible: Boolean
-        get() = wrappedSheetVisibleState
+        get() = uiState.isWrappedSheetVisible
 
     val isAmbientModeVisible: Boolean
-        get() = ambientModeVisibleState
+        get() = uiState.isAmbientModeVisible
+
+    val isAnyLyricsSurfaceVisible: Boolean
+        get() = uiState.isAnyLyricsSurfaceVisible
 
     init {
         setupComposeContent()
+    }
+
+    private inline fun updateState(block: PlayerUiStateStore.() -> Unit) {
+        val wasAmbient = uiState.isAmbientModeVisible
+        stateStore.block()
+        val next = stateStore.state
+        uiState = next
+        if (wasAmbient != next.isAmbientModeVisible) {
+            applyAmbientHostVisibility(next.isAmbientModeVisible)
+        }
+    }
+
+    private inline fun <T> updateStateAndReturn(block: PlayerUiStateStore.() -> T): T {
+        val wasAmbient = uiState.isAmbientModeVisible
+        val result = stateStore.block()
+        val next = stateStore.state
+        uiState = next
+        if (wasAmbient != next.isAmbientModeVisible) {
+            applyAmbientHostVisibility(next.isAmbientModeVisible)
+        }
+        return result
     }
 
     private fun setupComposeContent() {
@@ -220,46 +205,47 @@ class PlayerViewController(private val rootView: View) {
         )
         composeControlDock.setContent {
             YtmTheme {
+                val state = uiState
                 YtmModernControlDock()
                 ControlMenuSheet(
-                    visible = controlMenuSheetVisibleState,
-                    audioFxState = audioFxState,
-                    wrappedSummary = wrappedSummaryState,
-                    sleepTimerRemainingMs = sleepTimerRemainingMsState,
-                    audioQuality = audioQualityState,
-                    showAllFilesAccessOption = showAllFilesAccessOptionState,
-                    onDismiss = { controlMenuSheetVisibleState = false },
+                    visible = state.isControlMenuSheetVisible,
+                    audioFxState = state.audioFxState,
+                    wrappedSummary = state.wrappedSummary,
+                    sleepTimerRemainingMs = state.sleepTimerRemainingMs,
+                    audioQuality = state.audioQuality,
+                    showAllFilesAccessOption = state.showAllFilesAccessOption,
+                    onDismiss = { hideControlMenuSheet() },
                     onOpenAmbientMode = { onAmbientModeClicked?.invoke() },
                     onOpenAudioFx = { onAudioFxClicked?.invoke() },
                     onOpenWrapped = { onWrappedClicked?.invoke() },
                     onOpenSleepTimer = { onSleepTimerClicked?.invoke() },
                     onAudioQualitySelected = { quality ->
-                        audioQualityState = quality
+                        setAudioQuality(quality)
                         onAudioQualityChanged?.invoke(quality)
                     },
                     onRequestAllFilesAccess = { onRequestAllFilesAccessClicked?.invoke() }
                 )
                 YtmShieldStatsSheet(
-                    visible = shieldStatsSheetVisibleState,
-                    totalAdsSkipped = adSkipTotalCountState,
-                    totalSecondsSaved = adSkipTotalSecondsState,
-                    formattedSavedTime = formatSavedTime(adSkipTotalSecondsState),
-                    dataSaverEnabled = dataSaverEnabledState,
-                    onDismiss = { shieldStatsSheetVisibleState = false },
+                    visible = state.isShieldStatsSheetVisible,
+                    totalAdsSkipped = state.adSkipTotalCount,
+                    totalSecondsSaved = state.adSkipTotalSeconds,
+                    formattedSavedTime = formatSavedTime(state.adSkipTotalSeconds),
+                    dataSaverEnabled = state.dataSaverEnabled,
+                    onDismiss = { hideShieldStatsSheet() },
                     onDataSaverToggled = { isChecked ->
-                        dataSaverEnabledState = isChecked
+                        setDataSaverEnabled(isChecked)
                         onDataSaverToggled?.invoke(isChecked)
                     }
                 )
                 KaraokeLyricsBottomSheet(
-                    visible = lyricsSheetVisibleState,
-                    uiState = lyricsContentState,
-                    trackTitle = lyricsTrackTitleState,
-                    trackArtist = lyricsTrackArtistState,
-                    currentPositionMs = lyricsPositionMsState,
-                    durationMs = lyricsDurationMsState,
-                    isPlaying = lyricsIsPlayingState,
-                    onDismiss = { lyricsSheetVisibleState = false },
+                    visible = state.isLyricsSheetVisible,
+                    uiState = state.lyricsContent,
+                    trackTitle = state.lyricsTrackTitle,
+                    trackArtist = state.lyricsTrackArtist,
+                    currentPositionMs = state.lyricsPositionMs,
+                    durationMs = state.lyricsDurationMs,
+                    isPlaying = state.lyricsIsPlaying,
+                    onDismiss = { hideLyricsSheet() },
                     onRetry = { onLyricsRetryClicked?.invoke() },
                     onManualSearch = { queryTitle, queryArtist ->
                         onLyricsManualSearch?.invoke(queryTitle, queryArtist)
@@ -270,9 +256,9 @@ class PlayerViewController(private val rootView: View) {
                     onNext = { onNextClicked?.invoke() }
                 )
                 AudioFxStudioSheet(
-                    visible = audioFxSheetVisibleState,
-                    state = audioFxState,
-                    onDismiss = { audioFxSheetVisibleState = false },
+                    visible = state.isAudioFxSheetVisible,
+                    state = state.audioFxState,
+                    onDismiss = { hideAudioFxSheet() },
                     onSelectSpeedPreset = { preset -> onAudioFxSpeedPresetSelected?.invoke(preset) },
                     onBassBoostChanged = { strength -> onAudioFxBassBoostChanged?.invoke(strength) },
                     onSelectEqualizerPreset = { preset -> onAudioFxEqualizerPresetSelected?.invoke(preset) },
@@ -283,9 +269,9 @@ class PlayerViewController(private val rootView: View) {
                     onResetAll = { onAudioFxResetClicked?.invoke() }
                 )
                 PersonalMusicWrappedSheet(
-                    visible = wrappedSheetVisibleState,
-                    summary = wrappedSummaryState,
-                    onDismiss = { wrappedSheetVisibleState = false },
+                    visible = state.isWrappedSheetVisible,
+                    summary = state.wrappedSummary,
+                    onDismiss = { hideWrappedSheet() },
                     onSelectWindow = { window -> onWrappedWindowSelected?.invoke(window) },
                     onSelectSmartAutoDownloadMode = { mode ->
                         onSmartAutoDownloadModeSelected?.invoke(mode)
@@ -301,17 +287,18 @@ class PlayerViewController(private val rootView: View) {
             )
             setContent {
                 YtmTheme {
+                    val state = uiState
                     OledAmbientModeOverlay(
-                        visible = ambientModeVisibleState,
-                        trackTitle = lyricsTrackTitleState,
-                        trackArtist = lyricsTrackArtistState,
-                        artworkSource = ambientArtworkSourceState,
-                        isOfflineMode = ambientIsOfflineModeState,
-                        isPlaying = lyricsIsPlayingState,
-                        currentPositionMs = lyricsPositionMsState,
-                        durationMs = lyricsDurationMsState,
-                        lyricsUiState = lyricsContentState,
-                        onDismiss = { setAmbientModeVisible(false) },
+                        visible = state.isAmbientModeVisible,
+                        trackTitle = state.lyricsTrackTitle,
+                        trackArtist = state.lyricsTrackArtist,
+                        artworkSource = state.ambientArtworkSource,
+                        isOfflineMode = state.ambientIsOfflineMode,
+                        isPlaying = state.lyricsIsPlaying,
+                        currentPositionMs = state.lyricsPositionMs,
+                        durationMs = state.lyricsDurationMs,
+                        lyricsUiState = state.lyricsContent,
+                        onDismiss = { hideAmbientMode() },
                         onPrevious = { onPreviousClicked?.invoke() },
                         onPlayPause = { onPlayPauseClicked?.invoke() },
                         onNext = { onNextClicked?.invoke() },
@@ -329,20 +316,20 @@ class PlayerViewController(private val rootView: View) {
     @OptIn(ExperimentalFoundationApi::class)
     @Composable
     internal fun YtmModernControlDock() {
+        val state = uiState
         val isTvMode = rememberIsAndroidTv()
 
-        LaunchedEffect(adSkipTriggerIdState) {
-            if (adSkipTriggerIdState > 0) {
-                adSkipPopupVisibleState = true
+        LaunchedEffect(state.adSkipTriggerId) {
+            if (state.adSkipTriggerId > 0) {
+                updateState { setAdSkipPopupVisible(true) }
                 delay(3000L)
-                adSkipPopupVisibleState = false
+                updateState { setAdSkipPopupVisible(false) }
             }
         }
 
         var isHandleFocused by remember { mutableStateOf(false) }
-        val hasActiveMenuSettings = audioFxState.isAnyEffectActive ||
-            sleepTimerRemainingMsState > 0L
-        val hasAnyActiveSetting = hasActiveMenuSettings || dataSaverEnabledState
+        val hasActiveMenuSettings = state.hasActiveMenuSettings
+        val hasAnyActiveSetting = state.hasAnyActiveSetting
 
         Surface(
             modifier = Modifier.fillMaxWidth(),
@@ -372,13 +359,13 @@ class PlayerViewController(private val rootView: View) {
                         }
                         .onFocusChanged { isHandleFocused = isTvMode && it.hasFocus }
                         .then(
-                            if (isTvMode && isDockExpanded) {
+                            if (isTvMode && state.isDockExpanded) {
                                 Modifier.focusProperties { canFocus = false }
                             } else {
                                 Modifier
-                                    .clickable { updateDockExpanded(!isDockExpanded) }
+                                    .clickable { updateDockExpanded(!uiState.isDockExpanded) }
                                     .semantics(mergeDescendants = true) {
-                                        contentDescription = if (isDockExpanded) {
+                                        contentDescription = if (state.isDockExpanded) {
                                             "Sembunyikan panel kontrol"
                                         } else {
                                             "Buka panel kontrol"
@@ -390,11 +377,11 @@ class PlayerViewController(private val rootView: View) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = if (isDockExpanded) 6.dp else 8.dp),
+                            .padding(horizontal = 16.dp, vertical = if (state.isDockExpanded) 6.dp else 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.Center
                     ) {
-                        if (isDockExpanded) {
+                        if (state.isDockExpanded) {
                             DockChevronIcon(
                                 pointingUp = false,
                                 color = YtmPalette.TextMuted,
@@ -430,7 +417,7 @@ class PlayerViewController(private val rootView: View) {
                 }
 
                 AnimatedVisibility(
-                    visible = isDockExpanded,
+                    visible = state.isDockExpanded,
                     enter = expandVertically() + fadeIn(),
                     exit = shrinkVertically() + fadeOut()
                 ) {
@@ -446,19 +433,19 @@ class PlayerViewController(private val rootView: View) {
                             }
                     ) {
                         AnimatedVisibility(
-                            visible = adSkipPopupVisibleState,
+                            visible = state.adSkipPopupVisible,
                             enter = expandVertically() + fadeIn(),
                             exit = shrinkVertically() + fadeOut()
                         ) {
-                            val skipLabel = if (lastSkippedCountState > 1) {
-                                "$lastSkippedCountState iklan bertumpuk dilewati (${lastSkippedSecondsState}d)"
+                            val skipLabel = if (state.lastSkippedCount > 1) {
+                                "${state.lastSkippedCount} iklan bertumpuk dilewati (${state.lastSkippedSeconds}d)"
                             } else {
-                                "1 iklan dilewati (${lastSkippedSecondsState}d)"
+                                "1 iklan dilewati (${state.lastSkippedSeconds}d)"
                             }
                             var isSkipBannerFocused by remember { mutableStateOf(false) }
 
                             Surface(
-                                onClick = { shieldStatsSheetVisibleState = true },
+                                onClick = { showShieldStatsSheet() },
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 2.dp)
@@ -504,7 +491,7 @@ class PlayerViewController(private val rootView: View) {
 
                                     Spacer(modifier = Modifier.width(8.dp))
                                     Text(
-                                        text = "Total: $adSkipTotalCountState · ${formatSavedTime(adSkipTotalSecondsState)}",
+                                        text = "Total: ${state.adSkipTotalCount} · ${formatSavedTime(state.adSkipTotalSeconds)}",
                                         color = YtmPalette.TextMuted,
                                         fontSize = 11.5.sp,
                                         fontFamily = FontFamily.Monospace
@@ -514,7 +501,7 @@ class PlayerViewController(private val rootView: View) {
                         }
 
                         AnimatedVisibility(
-                            visible = offlineVisibleState,
+                            visible = state.offlineVisible,
                             enter = expandVertically() + fadeIn(),
                             exit = shrinkVertically() + fadeOut()
                         ) {
@@ -545,7 +532,7 @@ class PlayerViewController(private val rootView: View) {
                                                 fontWeight = FontWeight.SemiBold
                                             )
                                             Text(
-                                                text = offlineTitleState,
+                                                text = state.offlineTitle,
                                                 color = YtmPalette.TextPrimary,
                                                 fontSize = 13.5.sp,
                                                 fontWeight = FontWeight.SemiBold,
@@ -569,9 +556,9 @@ class PlayerViewController(private val rootView: View) {
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         OfflineModeChip(
-                                            label = if (isShuffleState) "Acak: Aktif" else "Acak",
-                                            isActive = isShuffleState,
-                                            contentDescription = if (isShuffleState) {
+                                            label = if (state.isShuffle) "Acak: Aktif" else "Acak",
+                                            isActive = state.isShuffle,
+                                            contentDescription = if (state.isShuffle) {
                                                 "Mode acak aktif, ketuk untuk mematikan"
                                             } else {
                                                 "Aktifkan mode acak"
@@ -580,8 +567,8 @@ class PlayerViewController(private val rootView: View) {
                                             onClick = { onShuffleClicked?.invoke() }
                                         )
 
-                                        val isRepeatActive = repeatModeState != RepeatMode.OFF
-                                        val repeatLabel = when (repeatModeState) {
+                                        val isRepeatActive = state.repeatMode != RepeatMode.OFF
+                                        val repeatLabel = when (state.repeatMode) {
                                             RepeatMode.OFF -> "Ulang"
                                             RepeatMode.ALL -> "Ulang Semua"
                                             RepeatMode.ONE -> "Ulang 1"
@@ -594,7 +581,7 @@ class PlayerViewController(private val rootView: View) {
                                             onClick = { onRepeatClicked?.invoke() }
                                         )
 
-                                        val offlineLyricsHighlight = lyricsSheetVisibleState || offlineHasLocalLyricsState
+                                        val offlineLyricsHighlight = state.isLyricsSheetVisible || state.offlineHasLocalLyrics
                                         OfflineModeChip(
                                             label = "Lirik",
                                             isActive = offlineLyricsHighlight,
@@ -604,12 +591,8 @@ class PlayerViewController(private val rootView: View) {
                                         )
                                     }
 
-                                    val safeMax = offlineTotalMsState.coerceAtLeast(1000).toFloat()
-                                    val displayMs = if (isDraggingSliderState) {
-                                        sliderDragValueState.toInt()
-                                    } else {
-                                        offlineCurrentMsState
-                                    }
+                                    val safeMax = state.offlineTotalMs.coerceAtLeast(1000).toFloat()
+                                    val displayMs = state.displayOfflinePositionMs
 
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
@@ -640,17 +623,16 @@ class PlayerViewController(private val rootView: View) {
                                             Slider(
                                                 value = displayMs.toFloat().coerceIn(0f, safeMax),
                                                 onValueChange = { newVal ->
-                                                    if (!isDraggingSliderState) {
-                                                        isDraggingSliderState = true
+                                                    val started = updateStateAndReturn {
+                                                        beginOrUpdateSliderDrag(newVal)
+                                                    }
+                                                    if (started) {
                                                         onSeekTrackingChanged?.invoke(true)
                                                     }
-                                                    sliderDragValueState = newVal
                                                 },
                                                 onValueChangeFinished = {
-                                                    if (!isDraggingSliderState) return@Slider
-                                                    val targetMs = sliderDragValueState.toInt()
-                                                    offlineCurrentMsState = targetMs
-                                                    isDraggingSliderState = false
+                                                    val targetMs = updateStateAndReturn { finishSliderDrag() }
+                                                        ?: return@Slider
                                                     onSeekTrackingChanged?.invoke(false)
                                                     onSeekTo?.invoke(targetMs)
                                                 },
@@ -663,17 +645,18 @@ class PlayerViewController(private val rootView: View) {
                                                         if (keyEvent.type != KeyEventType.KeyDown) {
                                                             return@onPreviewKeyEvent false
                                                         }
-                                                        val maxMs = offlineTotalMsState.coerceAtLeast(0)
                                                         when (keyEvent.key) {
                                                             Key.DirectionLeft -> {
-                                                                val targetMs = (offlineCurrentMsState - 5_000).coerceIn(0, maxMs)
-                                                                offlineCurrentMsState = targetMs
+                                                                val targetMs = updateStateAndReturn {
+                                                                    stepOfflineSeek(-5_000)
+                                                                }
                                                                 onSeekTo?.invoke(targetMs)
                                                                 true
                                                             }
                                                             Key.DirectionRight -> {
-                                                                val targetMs = (offlineCurrentMsState + 5_000).coerceIn(0, maxMs)
-                                                                offlineCurrentMsState = targetMs
+                                                                val targetMs = updateStateAndReturn {
+                                                                    stepOfflineSeek(5_000)
+                                                                }
                                                                 onSeekTo?.invoke(targetMs)
                                                                 true
                                                             }
@@ -689,7 +672,7 @@ class PlayerViewController(private val rootView: View) {
                                         }
 
                                         Text(
-                                            text = FormatUtils.formatDuration(offlineTotalMsState),
+                                            text = FormatUtils.formatDuration(state.offlineTotalMs),
                                             color = YtmPalette.TextMuted,
                                             fontSize = 11.5.sp,
                                             fontFamily = FontFamily.Monospace
@@ -705,7 +688,7 @@ class PlayerViewController(private val rootView: View) {
                                 .padding(start = 12.dp, end = 12.dp, top = 2.dp, bottom = 4.dp),
                             verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            if (offlineVisibleState || isTvMode) {
+                            if (state.offlineVisible || isTvMode) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -719,11 +702,7 @@ class PlayerViewController(private val rootView: View) {
                                     )
 
                                     var playFocused by remember { mutableStateOf(false) }
-                                    val isTransportPlaying = if (offlineVisibleState) {
-                                        playPauseLabelState == "Jeda"
-                                    } else {
-                                        lyricsIsPlayingState
-                                    }
+                                    val isTransportPlaying = state.isTransportPlaying
                                     Button(
                                         onClick = { onPlayPauseClicked?.invoke() },
                                         modifier = Modifier
@@ -791,7 +770,7 @@ class PlayerViewController(private val rootView: View) {
                                 DockQuickButton(
                                     label = "Offline",
                                     icon = DockIconType.OFFLINE,
-                                    isActive = offlineVisibleState,
+                                    isActive = state.offlineVisible,
                                     contentDescription = "Buka daftar lagu offline",
                                     modifier = Modifier.weight(1f),
                                     onClick = { onOfflineClicked?.invoke() }
@@ -806,17 +785,17 @@ class PlayerViewController(private val rootView: View) {
                                     modifier = Modifier.weight(1f),
                                     onClick = {
                                         onControlMenuOpened?.invoke()
-                                        controlMenuSheetVisibleState = true
+                                        showControlMenuSheet()
                                     }
                                 )
                             }
 
-                            if (!adSkipPopupVisibleState) {
-                                val statsPrefix = if (adSkipTotalCountState > 0) {
-                                    val saverTag = if (dataSaverEnabledState) " · Audio Saja aktif" else ""
-                                    "$adSkipTotalCountState iklan dilewati · ${formatSavedTime(adSkipTotalSecondsState)} dihemat$saverTag"
+                            if (!state.adSkipPopupVisible) {
+                                val statsPrefix = if (state.adSkipTotalCount > 0) {
+                                    val saverTag = if (state.dataSaverEnabled) " · Audio Saja aktif" else ""
+                                    "${state.adSkipTotalCount} iklan dilewati · ${formatSavedTime(state.adSkipTotalSeconds)} dihemat$saverTag"
                                 } else {
-                                    if (dataSaverEnabledState) {
+                                    if (state.dataSaverEnabled) {
                                         "YTM Shield · Audio Saja aktif"
                                     } else {
                                         "YTM Shield aktif"
@@ -825,7 +804,7 @@ class PlayerViewController(private val rootView: View) {
                                 var isStatusFocused by remember { mutableStateOf(false) }
 
                                 Surface(
-                                    onClick = { shieldStatsSheetVisibleState = true },
+                                    onClick = { showShieldStatsSheet() },
                                     color = Color.Transparent,
                                     shape = RoundedCornerShape(8.dp),
                                     border = if (isStatusFocused) {
@@ -850,7 +829,7 @@ class PlayerViewController(private val rootView: View) {
                                     ) {
                                         Text(
                                             text = statsPrefix,
-                                            color = if (dataSaverEnabledState) {
+                                            color = if (state.dataSaverEnabled) {
                                                 YtmPalette.AccentText
                                             } else {
                                                 YtmPalette.TextMuted
@@ -1094,56 +1073,40 @@ class PlayerViewController(private val rootView: View) {
     }
 
     private fun updateDockExpanded(expanded: Boolean) {
-        isDockExpanded = expanded
-        if (!expanded && isDraggingSliderState) {
-            isDraggingSliderState = false
+        val stoppedDragging = updateStateAndReturn { setDockExpanded(expanded) }
+        if (stoppedDragging) {
             onSeekTrackingChanged?.invoke(false)
         }
     }
 
     fun showOfflinePlayer(title: String, durationMs: Int) {
-        offlineTitleState = title
-        val safeDuration = if (durationMs > 0) durationMs else 1000
-        offlineTotalMsState = safeDuration
-        offlineCurrentMsState = 0
-        sliderDragValueState = 0f
-        isDraggingSliderState = false
+        updateState { showOfflinePlayer(title, durationMs) }
         onSeekTrackingChanged?.invoke(false)
-        updateDockExpanded(true)
-        playPauseLabelState = "Jeda"
-        offlineVisibleState = true
     }
 
     fun hideOfflinePlayer() {
-        offlineVisibleState = false
-        isDraggingSliderState = false
+        updateState { hideOfflinePlayer() }
         onSeekTrackingChanged?.invoke(false)
-        playPauseLabelState = "Putar / Jeda"
     }
 
     fun updatePlayPauseButton(isPlaying: Boolean) {
-        playPauseLabelState = if (isPlaying) "Jeda" else "Putar"
+        updateState { updateOfflinePlaying(isPlaying) }
     }
 
     fun updateProgress(currentMs: Int) {
-        offlineCurrentMsState = currentMs
-        if (!isDraggingSliderState) {
-            sliderDragValueState = currentMs.toFloat()
-        }
+        updateState { updateOfflineProgress(currentMs) }
     }
 
     fun updatePlaybackModes(isShuffle: Boolean, repeatMode: RepeatMode) {
-        isShuffleState = isShuffle
-        repeatModeState = repeatMode
+        updateState { updatePlaybackModes(isShuffle, repeatMode) }
     }
 
     fun updateSleepTimerButton(remainingMs: Long) {
-        sleepTimerRemainingMsState = remainingMs
+        updateState { updateSleepTimerRemaining(remainingMs) }
     }
 
     fun setInitialAdStats(totalSkipped: Int, totalSeconds: Int) {
-        adSkipTotalCountState = totalSkipped
-        adSkipTotalSecondsState = totalSeconds
+        updateState { setInitialAdStats(totalSkipped, totalSeconds) }
     }
 
     fun showAdSkippedPopup(
@@ -1152,82 +1115,85 @@ class PlayerViewController(private val rootView: View) {
         totalSkipped: Int,
         totalSeconds: Int
     ) {
-        lastSkippedCountState = skippedCount
-        lastSkippedSecondsState = skippedSeconds
-        adSkipTotalCountState = totalSkipped
-        adSkipTotalSecondsState = totalSeconds
-        adSkipTriggerIdState += 1
+        updateState {
+            recordAdSkipped(
+                skippedCount = skippedCount,
+                skippedSeconds = skippedSeconds,
+                totalSkipped = totalSkipped,
+                totalSeconds = totalSeconds
+            )
+        }
     }
 
     fun setDataSaverEnabled(enabled: Boolean) {
-        dataSaverEnabledState = enabled
+        updateState { setDataSaverEnabled(enabled) }
     }
 
     fun setAudioQuality(quality: AudioQuality) {
-        audioQualityState = quality
+        updateState { setAudioQuality(quality) }
     }
 
     fun setShowAllFilesAccessOption(show: Boolean) {
-        showAllFilesAccessOptionState = show
+        updateState { setShowAllFilesAccessOption(show) }
     }
 
     fun showLyricsSheet() {
-        lyricsSheetVisibleState = true
+        updateState { showOverlay(PlayerOverlay.LYRICS) }
     }
 
     fun hideLyricsSheet() {
-        lyricsSheetVisibleState = false
+        updateState { hideOverlay(PlayerOverlay.LYRICS) }
     }
 
     fun showAudioFxSheet() {
-        audioFxSheetVisibleState = true
+        updateState { showOverlay(PlayerOverlay.AUDIO_FX) }
     }
 
     fun hideAudioFxSheet() {
-        audioFxSheetVisibleState = false
+        updateState { hideOverlay(PlayerOverlay.AUDIO_FX) }
     }
 
     fun updateAudioFxState(state: AudioFxState) {
-        audioFxState = state
+        updateState { updateAudioFxState(state) }
     }
 
     fun showControlMenuSheet() {
-        controlMenuSheetVisibleState = true
+        updateState { showOverlay(PlayerOverlay.CONTROL_MENU) }
     }
 
     fun hideControlMenuSheet() {
-        controlMenuSheetVisibleState = false
+        updateState { hideOverlay(PlayerOverlay.CONTROL_MENU) }
+    }
+
+    fun showShieldStatsSheet() {
+        updateState { showOverlay(PlayerOverlay.SHIELD_STATS) }
     }
 
     fun hideShieldStatsSheet() {
-        shieldStatsSheetVisibleState = false
+        updateState { hideOverlay(PlayerOverlay.SHIELD_STATS) }
     }
 
     fun showWrappedSheet() {
-        wrappedSheetVisibleState = true
+        updateState { showOverlay(PlayerOverlay.WRAPPED) }
     }
 
     fun hideWrappedSheet() {
-        wrappedSheetVisibleState = false
+        updateState { hideOverlay(PlayerOverlay.WRAPPED) }
     }
 
     fun showAmbientMode() {
-        setAmbientModeVisible(true)
+        updateState { showOverlay(PlayerOverlay.AMBIENT_MODE) }
     }
 
     fun hideAmbientMode() {
-        setAmbientModeVisible(false)
+        updateState { hideOverlay(PlayerOverlay.AMBIENT_MODE) }
     }
 
-    private fun setAmbientModeVisible(visible: Boolean) {
-        if (visible) {
-            hideLyricsSheet()
-            hideAudioFxSheet()
-            hideControlMenuSheet()
-            hideShieldStatsSheet()
-            hideWrappedSheet()
-        }
-        ambientModeVisibleState = visible
+    fun dismissTopOverlay(): Boolean {
+        return updateStateAndReturn { dismissTopOverlay() }
+    }
+
+    private fun applyAmbientHostVisibility(visible: Boolean) {
         composeAmbientOverlay?.visibility = if (visible) View.VISIBLE else View.GONE
         mainContentContainer?.importantForAccessibility = if (visible) {
             View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
@@ -1242,14 +1208,14 @@ class PlayerViewController(private val rootView: View) {
         if (rootView.context.isAndroidTvDevice()) {
             if (visible) {
                 composeAmbientOverlay?.post {
-                    if (ambientModeVisibleState) {
+                    if (uiState.isAmbientModeVisible) {
                         composeAmbientOverlay.requestFocus()
                     }
                 }
             } else {
                 val webView = rootView.findViewById<View>(R.id.webViewYoutubeMusic)
                 composeControlDock.post {
-                    if (!ambientModeVisibleState) {
+                    if (!uiState.isAmbientModeVisible) {
                         if (!composeControlDock.requestFocus(View.FOCUS_DOWN)) {
                             webView?.requestFocus()
                         }
@@ -1260,35 +1226,15 @@ class PlayerViewController(private val rootView: View) {
     }
 
     fun updateWrappedSummary(summary: ListeningStatsSummary) {
-        wrappedSummaryState = summary
-    }
-
-    private fun emptyWrappedSummary(): ListeningStatsSummary {
-        return ListeningStatsSummary(
-            window = StatsTimeWindow.LAST_7_DAYS,
-            totalListenMs = 0L,
-            totalPlays = 0,
-            uniqueTracksCount = 0,
-            uniqueArtistsCount = 0,
-            topTracks = emptyList(),
-            topArtists = emptyList(),
-            adsSkipped = 0,
-            adSecondsSaved = 0,
-            allTimeTotalListenMs = 0L,
-            allTimeTotalPlays = 0,
-            allTimeAdsSkipped = 0,
-            allTimeAdSecondsSaved = 0,
-            smartAutoDownloadMode = SmartAutoDownloadMode.SUGGEST,
-            smartAutoDownloadThreshold = 4
-        )
+        updateState { updateWrappedSummary(summary) }
     }
 
     fun setLyricsUiState(state: LyricsUiState) {
-        lyricsContentState = state
+        updateState { setLyricsUiState(state) }
     }
 
     fun setOfflineHasLocalLyrics(hasLyrics: Boolean) {
-        offlineHasLocalLyricsState = hasLyrics
+        updateState { setOfflineHasLocalLyrics(hasLyrics) }
     }
 
     fun updateLyricsTrackMeta(
@@ -1297,22 +1243,23 @@ class PlayerViewController(private val rootView: View) {
         isPlaying: Boolean,
         positionMs: Long,
         durationMs: Long,
-        artworkSource: String = ambientArtworkSourceState,
-        isOfflineMode: Boolean = ambientIsOfflineModeState
+        artworkSource: String = uiState.ambientArtworkSource,
+        isOfflineMode: Boolean = uiState.ambientIsOfflineMode
     ) {
-        lyricsTrackTitleState = title
-        lyricsTrackArtistState = artist
-        lyricsIsPlayingState = isPlaying
-        lyricsPositionMsState = positionMs.coerceAtLeast(0L)
-        lyricsDurationMsState = durationMs.coerceAtLeast(0L)
-        ambientArtworkSourceState = artworkSource
-        ambientIsOfflineModeState = isOfflineMode
+        updateState {
+            updateLyricsTrackMeta(
+                title = title,
+                artist = artist,
+                isPlaying = isPlaying,
+                positionMs = positionMs,
+                durationMs = durationMs,
+                artworkSource = artworkSource,
+                isOfflineMode = isOfflineMode
+            )
+        }
     }
 
     fun updateLyricsPlaybackProgress(positionMs: Long, durationMs: Long) {
-        lyricsPositionMsState = positionMs.coerceAtLeast(0L)
-        if (durationMs > 0L) {
-            lyricsDurationMsState = durationMs
-        }
+        updateState { updateLyricsPlaybackProgress(positionMs, durationMs) }
     }
 }

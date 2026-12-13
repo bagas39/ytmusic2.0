@@ -327,8 +327,7 @@ class AppCoordinator(private val activity: AppCompatActivity) {
                 }
 
                 override fun isAnyLyricsSurfaceVisible(): Boolean =
-                    ::viewController.isInitialized &&
-                        (viewController.isLyricsSheetVisible || viewController.isAmbientModeVisible)
+                    ::viewController.isInitialized && viewController.isAnyLyricsSurfaceVisible
 
                 override fun isActive(): Boolean = !isCoordinatorDestroyed && !activity.isDestroyed
 
@@ -1284,28 +1283,7 @@ class AppCoordinator(private val activity: AppCompatActivity) {
     }
 
     fun handleBackPressed(): Boolean {
-        if (viewController.isAmbientModeVisible) {
-            viewController.hideAmbientMode()
-            return true
-        }
-        if (viewController.isAudioFxSheetVisible) {
-            viewController.hideAudioFxSheet()
-            return true
-        }
-        if (viewController.isShieldStatsSheetVisible) {
-            viewController.hideShieldStatsSheet()
-            return true
-        }
-        if (viewController.isWrappedSheetVisible) {
-            viewController.hideWrappedSheet()
-            return true
-        }
-        if (viewController.isControlMenuSheetVisible) {
-            viewController.hideControlMenuSheet()
-            return true
-        }
-        if (viewController.isLyricsSheetVisible) {
-            viewController.hideLyricsSheet()
+        if (viewController.dismissTopOverlay()) {
             return true
         }
         if (offlinePlayer.isOfflineActive || viewController.isOfflinePlayerVisible) {
