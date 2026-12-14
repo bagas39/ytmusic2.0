@@ -13,7 +13,6 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -38,7 +37,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -59,7 +57,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -103,7 +100,11 @@ import com.bagas39.ytmusic2.ambient.AmbientArtworkState
 import com.bagas39.ytmusic2.ambient.AmbientBurnInCalculator
 import com.bagas39.ytmusic2.ambient.AmbientLyricDisplay
 import com.bagas39.ytmusic2.ambient.AmbientLyricResolver
+import com.bagas39.ytmusic2.ui.components.YtmSeekSlider
+import com.bagas39.ytmusic2.ui.components.rememberTvFocusState
+import com.bagas39.ytmusic2.ui.components.trackTvFocus
 import com.bagas39.ytmusic2.ui.theme.YtmPalette
+import com.bagas39.ytmusic2.ui.theme.rememberIsAndroidTv
 import com.bagas39.ytmusic2.util.FormatUtils
 import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
@@ -156,7 +157,7 @@ fun OledAmbientModeOverlay(
     if (!visible) return
 
     val context = LocalContext.current
-    val isTvMode = remember(context) { context.isAndroidTvDevice() }
+    val isTvMode = rememberIsAndroidTv()
     val prefs = remember(context) {
         context.getSharedPreferences("ytm_prefs", Context.MODE_PRIVATE)
     }
@@ -715,7 +716,7 @@ private fun AmbientCarModeChip(
     modifier: Modifier = Modifier
 ) {
     val isTvMode = rememberIsAndroidTv()
-    var isFocused by remember { mutableStateOf(false) }
+    var isFocused by rememberTvFocusState()
     val borderColor = when {
         isFocused -> AmbientPalette.FocusRing
         isCarMode -> AmbientPalette.ActiveBorder
@@ -734,7 +735,7 @@ private fun AmbientCarModeChip(
         border = BorderStroke(if (isFocused) 2.dp else 1.dp, borderColor),
         modifier = modifier
             .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
-            .onFocusChanged { isFocused = isTvMode && it.hasFocus }
+            .trackTvFocus(isTvMode) { isFocused = it }
             .semantics(mergeDescendants = true) {
                 selected = isCarMode
                 contentDescription = if (isCarMode) "Mode Mobil aktif, ketuk untuk standar" else "Aktifkan Mode Mobil"
@@ -764,7 +765,7 @@ private fun AmbientMotionChip(
     modifier: Modifier = Modifier
 ) {
     val isTvMode = rememberIsAndroidTv()
-    var isFocused by remember { mutableStateOf(false) }
+    var isFocused by rememberTvFocusState()
     val borderColor = when {
         isFocused -> AmbientPalette.FocusRing
         isMotionEnabled -> AmbientPalette.ControlBorder
@@ -785,7 +786,7 @@ private fun AmbientMotionChip(
         border = BorderStroke(if (isFocused) 2.dp else 1.dp, borderColor),
         modifier = modifier
             .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
-            .onFocusChanged { isFocused = isTvMode && it.hasFocus }
+            .trackTvFocus(isTvMode) { isFocused = it }
             .semantics(mergeDescendants = true) {
                 selected = isMotionEnabled
                 contentDescription = if (systemReducedMotion) {
@@ -815,12 +816,12 @@ private fun AmbientMotionChip(
 @Composable
 private fun AmbientCloseButton(onDismiss: () -> Unit) {
     val isTvMode = rememberIsAndroidTv()
-    var isFocused by remember { mutableStateOf(false) }
+    var isFocused by rememberTvFocusState()
     OutlinedButton(
         onClick = onDismiss,
         modifier = Modifier
             .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
-            .onFocusChanged { isFocused = isTvMode && it.hasFocus }
+            .trackTvFocus(isTvMode) { isFocused = it }
             .semantics { contentDescription = "Keluar dari Mode Ambient" },
         shape = RoundedCornerShape(10.dp),
         border = BorderStroke(
@@ -1263,12 +1264,12 @@ private fun AmbientLyricSpotlight(
                         maxLines = if (isCompactHeight) 1 else 2
                     )
                     if (lyricDisplay.canRetry) {
-                        var isRetryFocused by remember { mutableStateOf(false) }
+                        var isRetryFocused by rememberTvFocusState()
                         OutlinedButton(
                             onClick = onRetryLyrics,
                             modifier = Modifier
                                 .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
-                                .onFocusChanged { isRetryFocused = isTvMode && it.hasFocus },
+                                .trackTvFocus(isTvMode) { isRetryFocused = it },
                             shape = RoundedCornerShape(10.dp),
                             border = BorderStroke(
                                 width = if (isRetryFocused) 2.dp else 1.dp,
@@ -1341,64 +1342,38 @@ private fun AmbientProgressSection(
     }
     val displayPositionMs = sliderValue.toLong().coerceIn(0L, safeDurationMs)
 
-    val isTvMode = rememberIsAndroidTv()
-    var isSeekFocused by remember { mutableStateOf(false) }
-
     Column(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .then(
-                    if (isTvMode && isSeekFocused) {
-                        Modifier.border(1.5.dp, AmbientPalette.FocusRing, RoundedCornerShape(10.dp))
-                    } else {
-                        Modifier
-                    }
-                )
-        ) {
-            Slider(
-                value = sliderValue.coerceIn(0f, safeDurationMs.toFloat()),
-                onValueChange = { nextValue ->
-                    isDragging = true
-                    dragPositionMs = nextValue.coerceIn(0f, safeDurationMs.toFloat())
-                },
-                onValueChangeFinished = {
-                    if (!isDragging) return@Slider
-                    val targetMs = dragPositionMs.toLong().coerceIn(0L, safeDurationMs)
-                    isDragging = false
-                    onSeekTo(targetMs)
-                },
-                valueRange = 0f..safeDurationMs.toFloat(),
-                colors = SliderDefaults.colors(
-                    thumbColor = AmbientPalette.TextPrimary,
-                    activeTrackColor = AmbientPalette.ActiveBorder,
-                    inactiveTrackColor = AmbientPalette.TrackInactive
-                ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .onFocusChanged { isSeekFocused = isTvMode && it.hasFocus }
-                    .onPreviewKeyEvent { keyEvent ->
-                        if (keyEvent.type != KeyEventType.KeyDown) {
-                            return@onPreviewKeyEvent false
-                        }
-                        when (keyEvent.key) {
-                            Key.DirectionLeft -> {
-                                onSeekTo((displayPositionMs - 5_000L).coerceIn(0L, safeDurationMs))
-                                true
-                            }
-                            Key.DirectionRight -> {
-                                onSeekTo((displayPositionMs + 5_000L).coerceIn(0L, safeDurationMs))
-                                true
-                            }
-                            else -> false
-                        }
-                    }
-                    .semantics { contentDescription = "Penggeser posisi lagu" }
-            )
-        }
+        YtmSeekSlider(
+            value = sliderValue.coerceIn(0f, safeDurationMs.toFloat()),
+            valueRange = 0f..safeDurationMs.toFloat(),
+            onValueChange = { nextValue ->
+                isDragging = true
+                dragPositionMs = nextValue.coerceIn(0f, safeDurationMs.toFloat())
+            },
+            onValueChangeFinished = {
+                if (!isDragging) return@YtmSeekSlider
+                val targetMs = dragPositionMs.toLong().coerceIn(0L, safeDurationMs)
+                isDragging = false
+                onSeekTo(targetMs)
+            },
+            onStepBackward = {
+                onSeekTo((displayPositionMs - 5_000L).coerceIn(0L, safeDurationMs))
+            },
+            onStepForward = {
+                onSeekTo((displayPositionMs + 5_000L).coerceIn(0L, safeDurationMs))
+            },
+            colors = SliderDefaults.colors(
+                thumbColor = AmbientPalette.TextPrimary,
+                activeTrackColor = AmbientPalette.ActiveBorder,
+                inactiveTrackColor = AmbientPalette.TrackInactive
+            ),
+            focusRingColor = AmbientPalette.FocusRing,
+            modifier = Modifier.fillMaxWidth(),
+            sliderModifier = Modifier.semantics { contentDescription = "Penggeser posisi lagu" }
+        )
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween
@@ -1484,7 +1459,7 @@ private fun AmbientSecondaryTransportButton(
     modifier: Modifier = Modifier
 ) {
     val isTvMode = rememberIsAndroidTv()
-    var isFocused by remember { mutableStateOf(false) }
+    var isFocused by rememberTvFocusState()
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(14.dp),
@@ -1495,7 +1470,7 @@ private fun AmbientSecondaryTransportButton(
         ),
         modifier = modifier
             .heightIn(min = minHeight)
-            .onFocusChanged { isFocused = isTvMode && it.hasFocus }
+            .trackTvFocus(isTvMode) { isFocused = it }
             .semantics(mergeDescendants = true) {
                 contentDescription = if (isPrevious) "Lagu sebelumnya" else "Lagu berikutnya"
             }
@@ -1535,7 +1510,7 @@ private fun AmbientPrimaryPlayButton(
     modifier: Modifier = Modifier
 ) {
     val isTvMode = rememberIsAndroidTv()
-    var isFocused by remember { mutableStateOf(false) }
+    var isFocused by rememberTvFocusState()
     val actionLabel = if (isPlaying) "Jeda" else "Putar"
     Surface(
         onClick = onClick,
@@ -1549,7 +1524,7 @@ private fun AmbientPrimaryPlayButton(
         modifier = modifier
             .heightIn(min = minHeight)
             .focusRequester(focusRequester)
-            .onFocusChanged { isFocused = isTvMode && it.hasFocus }
+            .trackTvFocus(isTvMode) { isFocused = it }
             .semantics(mergeDescendants = true) {
                 contentDescription = if (isPlaying) "Jeda pemutaran" else "Putar lagu"
             }

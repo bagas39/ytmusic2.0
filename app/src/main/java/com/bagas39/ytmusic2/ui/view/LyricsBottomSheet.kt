@@ -9,7 +9,6 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -20,17 +19,13 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -42,18 +37,13 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
-import androidx.compose.material3.SheetValue
-import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -96,7 +86,12 @@ import androidx.compose.ui.unit.sp
 import com.bagas39.ytmusic2.lyrics.LrcParser
 import com.bagas39.ytmusic2.lyrics.LyricLine
 import com.bagas39.ytmusic2.lyrics.LyricsResult
+import com.bagas39.ytmusic2.ui.components.YtmSeekSlider
+import com.bagas39.ytmusic2.ui.components.YtmSheetScaffold
+import com.bagas39.ytmusic2.ui.components.rememberTvFocusState
+import com.bagas39.ytmusic2.ui.components.trackTvFocus
 import com.bagas39.ytmusic2.ui.theme.YtmPalette
+import com.bagas39.ytmusic2.ui.theme.rememberIsAndroidTv
 import com.bagas39.ytmusic2.util.FormatUtils
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.delay
@@ -140,7 +135,6 @@ private object LyricsPalette {
     val FocusRing = YtmPalette.FocusRing
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun KaraokeLyricsBottomSheet(
     visible: Boolean,
@@ -158,92 +152,19 @@ fun KaraokeLyricsBottomSheet(
     onPlayPause: () -> Unit,
     onNext: () -> Unit
 ) {
-    var isRendered by remember { mutableStateOf(visible) }
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var isManualSearchOpen by remember { mutableStateOf(false) }
     var manualSearchSessionId by remember { mutableIntStateOf(0) }
     val headerFocusRequester = remember { FocusRequester() }
-    val isTvMode = rememberIsAndroidTv()
 
-    LaunchedEffect(visible) {
-        if (visible) {
-            val wasAlreadyRendered = isRendered
-            isRendered = true
-            if (wasAlreadyRendered && (!sheetState.isVisible || sheetState.targetValue == SheetValue.Hidden)) {
-                try {
-                    sheetState.show()
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (_: Exception) {}
-            }
-        } else if (isRendered) {
-            try {
-                if (sheetState.isVisible) {
-                    sheetState.hide()
-                }
-                isRendered = false
-                isManualSearchOpen = false
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                isRendered = false
-                isManualSearchOpen = false
-            }
-        }
-    }
-
-    LaunchedEffect(visible, isRendered, isTvMode) {
-        if (visible && isRendered && isTvMode) {
-            delay(150L)
-            try {
-                headerFocusRequester.requestFocus()
-            } catch (_: Exception) {}
-        }
-    }
-
-    if (!visible && !isRendered) return
-
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = LyricsPalette.SheetBg,
-        contentColor = LyricsPalette.TextPrimary,
-        dragHandle = {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 10.dp, bottom = 6.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Surface(
-                    color = LyricsPalette.ControlBorder,
-                    shape = RoundedCornerShape(2.dp),
-                    modifier = Modifier.size(width = 36.dp, height = 4.dp)
-                ) {}
-            }
-        },
-        modifier = Modifier.onPreviewKeyEvent { keyEvent ->
-            if (keyEvent.type == KeyEventType.KeyDown && keyEvent.key == Key.Escape) {
-                onDismiss()
-                true
-            } else {
-                false
-            }
-        }
+    YtmSheetScaffold(
+        visible = visible,
+        onDismiss = onDismiss,
+        initialFocusRequester = headerFocusRequester,
+        maxHeightFraction = 0.86f,
+        fillContentMaxSize = true,
+        applyImePadding = true,
+        onHidden = { isManualSearchOpen = false }
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .fillMaxHeight(0.86f)
-                .navigationBarsPadding()
-                .imePadding(),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Column(
-                modifier = Modifier
-                    .widthIn(max = 680.dp)
-                    .fillMaxSize()
-            ) {
                 LyricsSheetHeader(
                     uiState = uiState,
                     trackTitle = trackTitle,
@@ -335,8 +256,6 @@ fun KaraokeLyricsBottomSheet(
                         onNext = onNext
                     )
                 }
-            }
-        }
     }
 }
 
@@ -1115,60 +1034,36 @@ private fun LyricsPlaybackFooter(
                         fontFamily = FontFamily.Monospace
                     )
 
-                    val isTvMode = rememberIsAndroidTv()
-                    var isSeekFocused by remember { mutableStateOf(false) }
-                    Box(
+                    YtmSeekSlider(
+                        value = shownPosMs.toFloat().coerceIn(0f, safeDuration),
+                        valueRange = 0f..safeDuration,
+                        onValueChange = { newVal ->
+                            isDragging = true
+                            dragValueMs = newVal.coerceIn(0f, safeDuration)
+                        },
+                        onValueChangeFinished = {
+                            if (!isDragging) return@YtmSeekSlider
+                            val targetMs = dragValueMs.toLong().coerceIn(0L, durationMs.coerceAtLeast(0L))
+                            isDragging = false
+                            onSeekTo(targetMs)
+                        },
+                        onStepBackward = {
+                            val maxMs = durationMs.coerceAtLeast(0L)
+                            onSeekTo((shownPosMs - 5_000L).coerceIn(0L, maxMs))
+                        },
+                        onStepForward = {
+                            val maxMs = durationMs.coerceAtLeast(0L)
+                            onSeekTo((shownPosMs + 5_000L).coerceIn(0L, maxMs))
+                        },
+                        colors = SliderDefaults.colors(
+                            thumbColor = LyricsPalette.AccentTextOnDark,
+                            activeTrackColor = LyricsPalette.CrimsonPrimary,
+                            inactiveTrackColor = LyricsPalette.ControlSurface
+                        ),
                         modifier = Modifier
                             .weight(1f)
                             .padding(horizontal = 8.dp)
-                            .then(
-                                if (isTvMode && isSeekFocused) {
-                                    Modifier.border(1.5.dp, YtmPalette.FocusRing, RoundedCornerShape(10.dp))
-                                } else {
-                                    Modifier
-                                }
-                            )
-                    ) {
-                        Slider(
-                            value = shownPosMs.toFloat().coerceIn(0f, safeDuration),
-                            onValueChange = { newVal ->
-                                isDragging = true
-                                dragValueMs = newVal.coerceIn(0f, safeDuration)
-                            },
-                            onValueChangeFinished = {
-                                if (!isDragging) return@Slider
-                                val targetMs = dragValueMs.toLong().coerceIn(0L, durationMs.coerceAtLeast(0L))
-                                isDragging = false
-                                onSeekTo(targetMs)
-                            },
-                            valueRange = 0f..safeDuration,
-                            colors = SliderDefaults.colors(
-                                thumbColor = LyricsPalette.AccentTextOnDark,
-                                activeTrackColor = LyricsPalette.CrimsonPrimary,
-                                inactiveTrackColor = LyricsPalette.ControlSurface
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .onFocusChanged { isSeekFocused = isTvMode && it.hasFocus }
-                                .onPreviewKeyEvent { keyEvent ->
-                                    if (keyEvent.type != KeyEventType.KeyDown) {
-                                        return@onPreviewKeyEvent false
-                                    }
-                                    val maxMs = durationMs.coerceAtLeast(0L)
-                                    when (keyEvent.key) {
-                                        Key.DirectionLeft -> {
-                                            onSeekTo((shownPosMs - 5_000L).coerceIn(0L, maxMs))
-                                            true
-                                        }
-                                        Key.DirectionRight -> {
-                                            onSeekTo((shownPosMs + 5_000L).coerceIn(0L, maxMs))
-                                            true
-                                        }
-                                        else -> false
-                                    }
-                                }
-                        )
-                    }
+                    )
 
                     Text(
                         text = FormatUtils.formatDuration(durationMs),
@@ -1181,7 +1076,7 @@ private fun LyricsPlaybackFooter(
             }
 
             val isPlayTvMode = rememberIsAndroidTv()
-            var isPlayFocused by remember { mutableStateOf(false) }
+            var isPlayFocused by rememberTvFocusState()
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -1200,7 +1095,7 @@ private fun LyricsPlaybackFooter(
                     modifier = Modifier
                         .weight(1.3f)
                         .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
-                        .onFocusChanged { isPlayFocused = isPlayTvMode && it.hasFocus }
+                        .trackTvFocus(isPlayTvMode) { isPlayFocused = it }
                         .semantics {
                             contentDescription = if (isPlaying) "Jeda pemutaran" else "Putar lagu"
                         },
@@ -1238,13 +1133,13 @@ private fun LyricsMediaIconButton(
     modifier: Modifier = Modifier
 ) {
     val isTvMode = rememberIsAndroidTv()
-    var isFocused by remember { mutableStateOf(false) }
+    var isFocused by rememberTvFocusState()
 
     OutlinedButton(
         onClick = onClick,
         modifier = modifier
             .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
-            .onFocusChanged { isFocused = isTvMode && it.hasFocus }
+            .trackTvFocus(isTvMode) { isFocused = it }
             .semantics { contentDescription = contentDescriptionText },
         shape = RoundedCornerShape(12.dp),
         border = BorderStroke(
@@ -1276,7 +1171,7 @@ private fun LyricsFocusOutlinedButton(
     contentDescriptionText: String? = null
 ) {
     val isTvMode = rememberIsAndroidTv()
-    var isFocused by remember { mutableStateOf(false) }
+    var isFocused by rememberTvFocusState()
     val borderColor = when {
         isFocused -> LyricsPalette.FocusRing
         isActive -> LyricsPalette.ActiveLineBorder
@@ -1287,7 +1182,7 @@ private fun LyricsFocusOutlinedButton(
         onClick = onClick,
         modifier = modifier
             .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
-            .onFocusChanged { isFocused = isTvMode && it.hasFocus }
+            .trackTvFocus(isTvMode) { isFocused = it }
             .then(
                 if (contentDescriptionText != null) {
                     Modifier.semantics { contentDescription = contentDescriptionText }
@@ -1321,14 +1216,14 @@ private fun LyricsFocusPrimaryButton(
     shape: RoundedCornerShape = RoundedCornerShape(10.dp)
 ) {
     val isTvMode = rememberIsAndroidTv()
-    var isFocused by remember { mutableStateOf(false) }
+    var isFocused by rememberTvFocusState()
 
     Button(
         onClick = onClick,
         enabled = enabled,
         modifier = modifier
             .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
-            .onFocusChanged { isFocused = isTvMode && it.hasFocus },
+            .trackTvFocus(isTvMode) { isFocused = it },
         shape = shape,
         border = if (isFocused) BorderStroke(1.5.dp, LyricsPalette.FocusRing) else null,
         colors = ButtonDefaults.buttonColors(

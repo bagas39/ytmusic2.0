@@ -10,6 +10,7 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import com.bagas39.ytmusic2.BuildConfig
 import com.bagas39.ytmusic2.KeepAliveWebView
 import java.io.ByteArrayInputStream
 
@@ -183,10 +184,12 @@ class YtmWebManager(private val webView: KeepAliveWebView) {
             fun onPlaybackProgress(positionMs: Long, durationMs: Long) {
                 val safePos = positionMs.coerceAtLeast(0L)
                 val safeDur = durationMs.coerceAtLeast(0L)
-                val now = System.currentTimeMillis()
-                if (now - lastProgressLogMs >= 1000L) {
-                    lastProgressLogMs = now
-                    Log.d("YTM-PROGRESS", "Online position: $safePos ms / $safeDur ms")
+                if (BuildConfig.DEBUG) {
+                    val now = System.currentTimeMillis()
+                    if (now - lastProgressLogMs >= 1000L) {
+                        lastProgressLogMs = now
+                        Log.d("YTM-PROGRESS", "Online position: $safePos ms / $safeDur ms")
+                    }
                 }
                 onPlaybackProgressChanged?.invoke(safePos, safeDur)
             }
@@ -218,8 +221,10 @@ class YtmWebManager(private val webView: KeepAliveWebView) {
             }
 
             override fun onConsoleMessage(consoleMessage: ConsoleMessage?): Boolean {
-                val msg = consoleMessage?.message() ?: return false
-                Log.d("YTM-CONSOLE", msg)
+                if (BuildConfig.DEBUG) {
+                    val msg = consoleMessage?.message() ?: return false
+                    Log.d("YTM-CONSOLE", msg)
+                }
                 return false
             }
         }

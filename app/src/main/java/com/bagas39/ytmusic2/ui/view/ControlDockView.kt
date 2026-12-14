@@ -10,7 +10,6 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -32,30 +31,21 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.focusProperties
-import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.onPreviewKeyEvent
-import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
@@ -67,7 +57,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.bagas39.ytmusic2.player.RepeatMode
 import com.bagas39.ytmusic2.stats.ListeningStatsFormatter
+import com.bagas39.ytmusic2.ui.components.YtmSeekSlider
+import com.bagas39.ytmusic2.ui.components.rememberTvFocusState
+import com.bagas39.ytmusic2.ui.components.trackTvFocus
 import com.bagas39.ytmusic2.ui.theme.YtmPalette
+import com.bagas39.ytmusic2.ui.theme.rememberIsAndroidTv
 import com.bagas39.ytmusic2.util.FormatUtils
 import kotlinx.coroutines.delay
 
@@ -109,7 +103,7 @@ internal fun YtmModernControlDock(
         }
     }
 
-    var isHandleFocused by remember { mutableStateOf(false) }
+    var isHandleFocused by rememberTvFocusState()
     val hasActiveMenuSettings = state.hasActiveMenuSettings
     val hasAnyActiveSetting = state.hasAnyActiveSetting
 
@@ -139,7 +133,7 @@ internal fun YtmModernControlDock(
                             }
                         }
                     }
-                    .onFocusChanged { isHandleFocused = isTvMode && it.hasFocus }
+                    .trackTvFocus(isTvMode) { isHandleFocused = it }
                     .then(
                         if (isTvMode && state.isDockExpanded) {
                             Modifier.focusProperties { canFocus = false }
@@ -224,7 +218,7 @@ internal fun YtmModernControlDock(
                         } else {
                             "1 iklan dilewati (${state.lastSkippedSeconds}d)"
                         }
-                        var isSkipBannerFocused by remember { mutableStateOf(false) }
+                        var isSkipBannerFocused by rememberTvFocusState()
 
                         Surface(
                             onClick = actions.onOpenShieldStats,
@@ -232,7 +226,7 @@ internal fun YtmModernControlDock(
                                 .fillMaxWidth()
                                 .padding(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 2.dp)
                                 .heightIn(min = 44.dp)
-                                .onFocusChanged { isSkipBannerFocused = isTvMode && it.hasFocus }
+                                .trackTvFocus(isTvMode) { isSkipBannerFocused = it }
                                 .semantics(mergeDescendants = true) {
                                     contentDescription = "$skipLabel, ketuk untuk statistik iklan"
                                 },
@@ -387,53 +381,24 @@ internal fun YtmModernControlDock(
                                         fontFamily = FontFamily.Monospace
                                     )
 
-                                    var isSeekFocused by remember { mutableStateOf(false) }
-                                    Box(
+                                    YtmSeekSlider(
+                                        value = displayMs.toFloat().coerceIn(0f, safeMax),
+                                        valueRange = 0f..safeMax,
+                                        onValueChange = actions.onSliderValueChange,
+                                        onValueChangeFinished = actions.onSliderValueChangeFinished,
+                                        onStepBackward = { actions.onStepOfflineSeek(-5_000) },
+                                        onStepForward = { actions.onStepOfflineSeek(5_000) },
+                                        colors = SliderDefaults.colors(
+                                            thumbColor = YtmPalette.AccentTextOnDark,
+                                            activeTrackColor = YtmPalette.CrimsonPrimary,
+                                            inactiveTrackColor = YtmPalette.ControlSurface
+                                        ),
                                         modifier = Modifier
                                             .weight(1f)
                                             .padding(horizontal = 8.dp)
-                                            .height(32.dp)
-                                            .then(
-                                                if (isTvMode && isSeekFocused) {
-                                                    Modifier.border(1.5.dp, YtmPalette.FocusRing, RoundedCornerShape(10.dp))
-                                                } else {
-                                                    Modifier
-                                                }
-                                            ),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Slider(
-                                            value = displayMs.toFloat().coerceIn(0f, safeMax),
-                                            onValueChange = actions.onSliderValueChange,
-                                            onValueChangeFinished = actions.onSliderValueChangeFinished,
-                                            valueRange = 0f..safeMax,
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .height(32.dp)
-                                                .onFocusChanged { isSeekFocused = isTvMode && it.hasFocus }
-                                                .onPreviewKeyEvent { keyEvent ->
-                                                    if (keyEvent.type != KeyEventType.KeyDown) {
-                                                        return@onPreviewKeyEvent false
-                                                    }
-                                                    when (keyEvent.key) {
-                                                        Key.DirectionLeft -> {
-                                                            actions.onStepOfflineSeek(-5_000)
-                                                            true
-                                                        }
-                                                        Key.DirectionRight -> {
-                                                            actions.onStepOfflineSeek(5_000)
-                                                            true
-                                                        }
-                                                        else -> false
-                                                    }
-                                                },
-                                            colors = SliderDefaults.colors(
-                                                thumbColor = YtmPalette.AccentTextOnDark,
-                                                activeTrackColor = YtmPalette.CrimsonPrimary,
-                                                inactiveTrackColor = YtmPalette.ControlSurface
-                                            )
-                                        )
-                                    }
+                                            .height(32.dp),
+                                        sliderModifier = Modifier.height(32.dp)
+                                    )
 
                                     Text(
                                         text = FormatUtils.formatDuration(state.offlineTotalMs),
@@ -465,14 +430,14 @@ internal fun YtmModernControlDock(
                                     onClick = actions.onPrevious
                                 )
 
-                                var playFocused by remember { mutableStateOf(false) }
+                                var playFocused by rememberTvFocusState()
                                 val isTransportPlaying = state.isTransportPlaying
                                 Button(
                                     onClick = actions.onPlayPause,
                                     modifier = Modifier
                                         .weight(1.35f)
                                         .height(46.dp)
-                                        .onFocusChanged { playFocused = isTvMode && it.hasFocus }
+                                        .trackTvFocus(isTvMode) { playFocused = it }
                                         .semantics {
                                             contentDescription = if (isTransportPlaying) {
                                                 "Jeda pemutaran"
@@ -562,7 +527,7 @@ internal fun YtmModernControlDock(
                                     "YTM Shield aktif"
                                 }
                             }
-                            var isStatusFocused by remember { mutableStateOf(false) }
+                            var isStatusFocused by rememberTvFocusState()
 
                             Surface(
                                 onClick = actions.onOpenShieldStats,
@@ -576,7 +541,7 @@ internal fun YtmModernControlDock(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .heightIn(min = 28.dp)
-                                    .onFocusChanged { isStatusFocused = isTvMode && it.hasFocus }
+                                    .trackTvFocus(isTvMode) { isStatusFocused = it }
                                     .semantics(mergeDescendants = true) {
                                         contentDescription = "$statsPrefix, ketuk untuk membuka YTM Shield dan Mode Audio Saja"
                                     }
@@ -619,7 +584,7 @@ private fun OfflineModeChip(
     onClick: () -> Unit
 ) {
     val isTvMode = rememberIsAndroidTv()
-    var isFocused by remember { mutableStateOf(false) }
+    var isFocused by rememberTvFocusState()
     val bgColor = if (isActive) YtmPalette.ActiveTintBg else YtmPalette.ControlSurface
     val borderColor = when {
         isFocused -> YtmPalette.FocusRing
@@ -632,7 +597,7 @@ private fun OfflineModeChip(
         onClick = onClick,
         modifier = modifier
             .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
-            .onFocusChanged { isFocused = isTvMode && it.hasFocus }
+            .trackTvFocus(isTvMode) { isFocused = it }
             .semantics(mergeDescendants = true) {
                 selected = isActive
                 this.contentDescription = contentDescription
@@ -663,11 +628,11 @@ private fun DockMediaButton(
     onClick: () -> Unit
 ) {
     val isTvMode = rememberIsAndroidTv()
-    var isFocused by remember { mutableStateOf(false) }
+    var isFocused by rememberTvFocusState()
     OutlinedButton(
         onClick = onClick,
         modifier = modifier
-            .onFocusChanged { isFocused = isTvMode && it.hasFocus }
+            .trackTvFocus(isTvMode) { isFocused = it }
             .semantics(mergeDescendants = true) {
                 this.contentDescription = contentDescription
             },
@@ -776,7 +741,7 @@ private fun DockQuickButton(
     onClick: () -> Unit
 ) {
     val isTvMode = rememberIsAndroidTv()
-    var isFocused by remember { mutableStateOf(false) }
+    var isFocused by rememberTvFocusState()
     val bgColor = if (isActive) YtmPalette.ActiveTintBg else YtmPalette.ControlSurface
     val borderColor = when {
         isFocused -> YtmPalette.FocusRing
@@ -790,7 +755,7 @@ private fun DockQuickButton(
         onClick = onClick,
         modifier = modifier
             .height(42.dp)
-            .onFocusChanged { isFocused = isTvMode && it.hasFocus }
+            .trackTvFocus(isTvMode) { isFocused = it }
             .then(
                 if (contentDescription != null) {
                     Modifier.semantics(mergeDescendants = true) {

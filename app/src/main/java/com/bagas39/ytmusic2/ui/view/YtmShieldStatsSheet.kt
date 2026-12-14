@@ -12,30 +12,22 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -43,18 +35,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.onPreviewKeyEvent
-import androidx.compose.ui.input.key.type
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.role
-import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.state.ToggleableState
@@ -63,12 +48,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.bagas39.ytmusic2.ui.components.YtmSheetScaffold
+import com.bagas39.ytmusic2.ui.components.rememberTvFocusState
+import com.bagas39.ytmusic2.ui.components.trackTvFocus
 import com.bagas39.ytmusic2.ui.theme.YtmPalette
+import com.bagas39.ytmusic2.ui.theme.rememberIsAndroidTv
 import java.util.Locale
-import kotlin.coroutines.cancellation.CancellationException
-import kotlinx.coroutines.delay
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun YtmShieldStatsSheet(
     visible: Boolean,
@@ -79,89 +65,18 @@ fun YtmShieldStatsSheet(
     onDismiss: () -> Unit,
     onDataSaverToggled: (Boolean) -> Unit
 ) {
-    var isRendered by remember { mutableStateOf(visible) }
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val closeFocusRequester = remember { FocusRequester() }
     val isTvMode = rememberIsAndroidTv()
-
-    LaunchedEffect(visible) {
-        if (visible) {
-            val wasAlreadyRendered = isRendered
-            isRendered = true
-            if (wasAlreadyRendered && (!sheetState.isVisible || sheetState.targetValue == SheetValue.Hidden)) {
-                try {
-                    sheetState.show()
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (_: Exception) {}
-            }
-        } else if (isRendered) {
-            try {
-                if (sheetState.isVisible) {
-                    sheetState.hide()
-                }
-                isRendered = false
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                isRendered = false
-            }
-        }
-    }
-
-    LaunchedEffect(visible, isRendered, isTvMode) {
-        if (visible && isRendered && isTvMode) {
-            delay(150L)
-            try {
-                closeFocusRequester.requestFocus()
-            } catch (_: Exception) {}
-        }
-    }
-
-    if (!visible && !isRendered) return
 
     // Estimasi rata-rata bitrate stream video iklan 480p (~165 KB/detik)
     val dataSavedMb = String.format(Locale.US, "%.1f MB", totalSecondsSaved.coerceAtLeast(0) * 0.165f)
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = YtmPalette.SheetBg,
-        contentColor = YtmPalette.TextPrimary,
-        dragHandle = {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 10.dp, bottom = 6.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Surface(
-                    color = YtmPalette.ControlBorder,
-                    shape = RoundedCornerShape(2.dp),
-                    modifier = Modifier.size(width = 36.dp, height = 4.dp)
-                ) {}
-            }
-        },
-        modifier = Modifier.onPreviewKeyEvent { keyEvent ->
-            if (keyEvent.type == KeyEventType.KeyDown && keyEvent.key == Key.Escape) {
-                onDismiss()
-                true
-            } else {
-                false
-            }
-        }
+    YtmSheetScaffold(
+        visible = visible,
+        onDismiss = onDismiss,
+        initialFocusRequester = closeFocusRequester,
+        maxHeightFraction = null
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding(),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Column(
-                modifier = Modifier
-                    .widthIn(max = 680.dp)
-                    .fillMaxWidth()
-            ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -187,13 +102,13 @@ fun YtmShieldStatsSheet(
                         )
                     }
 
-                    var isCloseFocused by remember { mutableStateOf(false) }
+                    var isCloseFocused by rememberTvFocusState()
                     OutlinedButton(
                         onClick = onDismiss,
                         modifier = Modifier
                             .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
                             .focusRequester(closeFocusRequester)
-                            .onFocusChanged { isCloseFocused = isTvMode && it.hasFocus }
+                            .trackTvFocus(isTvMode) { isCloseFocused = it }
                             .semantics { contentDescription = "Tutup panel YTM Shield" },
                         shape = RoundedCornerShape(10.dp),
                         border = BorderStroke(
@@ -337,7 +252,7 @@ fun YtmShieldStatsSheet(
                         }
                     }
 
-                    var isSaverFocused by remember { mutableStateOf(false) }
+                    var isSaverFocused by rememberTvFocusState()
                     val saverBorder = when {
                         isSaverFocused -> YtmPalette.FocusRing
                         dataSaverEnabled -> YtmPalette.ActiveBorder
@@ -352,7 +267,7 @@ fun YtmShieldStatsSheet(
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(min = 56.dp)
-                            .onFocusChanged { isSaverFocused = isTvMode && it.hasFocus }
+                            .trackTvFocus(isTvMode) { isSaverFocused = it }
                             .semantics(mergeDescendants = true) {
                                 role = Role.Switch
                                 toggleableState = ToggleableState(dataSaverEnabled)
@@ -384,19 +299,17 @@ fun YtmShieldStatsSheet(
                                     lineHeight = 16.sp
                                 )
                             }
-                            Switch(
-                                checked = dataSaverEnabled,
-                                onCheckedChange = null,
-                                colors = SwitchDefaults.colors(
-                                    checkedThumbColor = Color.White,
-                                    checkedTrackColor = YtmPalette.CrimsonPrimary,
-                                    uncheckedThumbColor = YtmPalette.TextSecondary,
-                                    uncheckedTrackColor = YtmPalette.ControlSurface,
-                                    uncheckedBorderColor = YtmPalette.ControlBorder
-                                )
-                            )
-                        }
-                    }
+                    Switch(
+                        checked = dataSaverEnabled,
+                        onCheckedChange = null,
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = Color.White,
+                            checkedTrackColor = YtmPalette.CrimsonPrimary,
+                            uncheckedThumbColor = YtmPalette.TextSecondary,
+                            uncheckedTrackColor = YtmPalette.ControlSurface,
+                            uncheckedBorderColor = YtmPalette.ControlBorder
+                        )
+                    )
                 }
             }
         }

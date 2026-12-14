@@ -4,6 +4,7 @@ import android.media.MediaPlayer
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import com.bagas39.ytmusic2.BuildConfig
 import com.bagas39.ytmusic2.util.FileUtils
 import java.io.File
 
@@ -425,10 +426,12 @@ class OfflinePlayerManager {
                         if (mp.isPlaying && !isUserTrackingSeekBar) {
                             val pos = mp.currentPosition
                             val dur = mp.duration
-                            val now = System.currentTimeMillis()
-                            if (now - lastProgressLogMs >= 1000L) {
-                                lastProgressLogMs = now
-                                Log.d("YTM-PROGRESS", "Offline position: $pos ms / $dur ms")
+                            if (BuildConfig.DEBUG) {
+                                val now = System.currentTimeMillis()
+                                if (now - lastProgressLogMs >= 1000L) {
+                                    lastProgressLogMs = now
+                                    Log.d("YTM-PROGRESS", "Offline position: $pos ms / $dur ms")
+                                }
                             }
                             onProgressTick?.invoke(pos, dur)
                         }

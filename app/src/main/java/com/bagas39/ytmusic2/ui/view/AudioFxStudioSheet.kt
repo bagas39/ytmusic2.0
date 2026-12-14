@@ -12,33 +12,24 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -48,7 +39,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -72,14 +62,17 @@ import androidx.compose.ui.unit.sp
 import com.bagas39.ytmusic2.audiofx.AudioFxState
 import com.bagas39.ytmusic2.audiofx.EqualizerPreset
 import com.bagas39.ytmusic2.audiofx.SpeedPreset
+import com.bagas39.ytmusic2.ui.components.YtmSheetScaffold
+import com.bagas39.ytmusic2.ui.components.rememberTvFocusState
+import com.bagas39.ytmusic2.ui.components.trackTvFocus
+import com.bagas39.ytmusic2.ui.components.tvFocusBorder
 import com.bagas39.ytmusic2.ui.theme.YtmPalette
+import com.bagas39.ytmusic2.ui.theme.rememberIsAndroidTv
 import java.util.Locale
-import kotlin.coroutines.cancellation.CancellationException
 import kotlin.math.abs
 import kotlin.math.roundToInt
-import kotlinx.coroutines.delay
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AudioFxStudioSheet(
     visible: Boolean,
@@ -92,87 +85,15 @@ fun AudioFxStudioSheet(
     onVolumeNormalizerToggled: (Boolean) -> Unit,
     onResetAll: () -> Unit
 ) {
-    var isRendered by remember { mutableStateOf(visible) }
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val closeFocusRequester = remember { FocusRequester() }
-    val isTvMode = rememberIsAndroidTv()
 
-    LaunchedEffect(visible) {
-        if (visible) {
-            val wasAlreadyRendered = isRendered
-            isRendered = true
-            if (wasAlreadyRendered && (!sheetState.isVisible || sheetState.targetValue == SheetValue.Hidden)) {
-                try {
-                    sheetState.show()
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (_: Exception) {}
-            }
-        } else if (isRendered) {
-            try {
-                if (sheetState.isVisible) {
-                    sheetState.hide()
-                }
-                isRendered = false
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                isRendered = false
-            }
-        }
-    }
-
-    LaunchedEffect(visible, isRendered, isTvMode) {
-        if (visible && isRendered && isTvMode) {
-            delay(150L)
-            try {
-                closeFocusRequester.requestFocus()
-            } catch (_: Exception) {}
-        }
-    }
-
-    if (!visible && !isRendered) return
-
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = YtmPalette.SheetBg,
-        contentColor = YtmPalette.TextPrimary,
-        dragHandle = {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 10.dp, bottom = 6.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Surface(
-                    color = YtmPalette.ActiveBorder,
-                    shape = RoundedCornerShape(2.dp),
-                    modifier = Modifier.size(width = 36.dp, height = 4.dp)
-                ) {}
-            }
-        },
-        modifier = Modifier.onPreviewKeyEvent { keyEvent ->
-            if (keyEvent.type == KeyEventType.KeyDown && keyEvent.key == Key.Escape) {
-                onDismiss()
-                true
-            } else {
-                false
-            }
-        }
+    YtmSheetScaffold(
+        visible = visible,
+        onDismiss = onDismiss,
+        initialFocusRequester = closeFocusRequester,
+        maxHeightFraction = 0.86f,
+        dragHandleColor = YtmPalette.ActiveBorder
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .fillMaxHeight(0.86f)
-                .navigationBarsPadding(),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Column(
-                modifier = Modifier
-                    .widthIn(max = 680.dp)
-                    .fillMaxWidth()
-            ) {
                 AudioFxHeader(
                     state = state,
                     closeFocusRequester = closeFocusRequester,
@@ -218,8 +139,6 @@ fun AudioFxStudioSheet(
                         modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
                     )
                 }
-            }
-        }
     }
 }
 
@@ -296,7 +215,7 @@ private fun AudioFxHeaderButton(
     onClick: () -> Unit
 ) {
     val isTvMode = rememberIsAndroidTv()
-    var isFocused by remember { mutableStateOf(false) }
+    var isFocused by rememberTvFocusState()
     val borderColor = when {
         !enabled -> YtmPalette.SubtleDivider
         isFocused -> YtmPalette.FocusRing
@@ -308,7 +227,7 @@ private fun AudioFxHeaderButton(
         enabled = enabled,
         modifier = modifier
             .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
-            .onFocusChanged { isFocused = isTvMode && it.hasFocus }
+            .trackTvFocus(isTvMode) { isFocused = it }
             .semantics { contentDescription = contentDescriptionText },
         shape = RoundedCornerShape(10.dp),
         border = BorderStroke(if (isFocused) 1.5.dp else 1.dp, borderColor),
@@ -362,7 +281,7 @@ private fun SpeedPresetSection(
         ) {
             SpeedPreset.entries.forEach { preset ->
                 val isSelected = state.speedPreset == preset
-                var isFocused by remember { mutableStateOf(false) }
+                var isFocused by rememberTvFocusState()
                 val title = when (preset) {
                     SpeedPreset.NORMAL -> "Normal"
                     SpeedPreset.NIGHTCORE -> "Nightcore"
@@ -387,7 +306,7 @@ private fun SpeedPresetSection(
                     modifier = Modifier
                         .weight(1f)
                         .heightIn(min = 56.dp)
-                        .onFocusChanged { isFocused = isTvMode && it.hasFocus }
+                        .trackTvFocus(isTvMode) { isFocused = it }
                         .semantics(mergeDescendants = true) {
                             selected = isSelected
                             contentDescription = "Mode ${preset.displayName}"
@@ -463,20 +382,14 @@ private fun BassAndNormalizerCard(
                     )
                 }
 
-                var isBassFocused by remember { mutableStateOf(false) }
+                var isBassFocused by rememberTvFocusState()
                 var lastDispatchedBass by remember(state.clampedBassBoost) {
                     mutableIntStateOf(state.clampedBassBoost)
                 }
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .then(
-                            if (isTvMode && isBassFocused) {
-                                Modifier.border(1.5.dp, YtmPalette.FocusRing, RoundedCornerShape(10.dp))
-                            } else {
-                                Modifier
-                            }
-                        )
+                        .tvFocusBorder(isFocused = isTvMode && isBassFocused)
                 ) {
                     Slider(
                         value = state.clampedBassBoost.toFloat(),
@@ -498,7 +411,7 @@ private fun BassAndNormalizerCard(
                         ),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .onFocusChanged { isBassFocused = isTvMode && it.hasFocus }
+                            .trackTvFocus(isTvMode) { isBassFocused = it }
                             .onPreviewKeyEvent { keyEvent ->
                                 if (keyEvent.type != KeyEventType.KeyDown) {
                                     return@onPreviewKeyEvent false
@@ -530,7 +443,7 @@ private fun BassAndNormalizerCard(
 
             HorizontalDivider(thickness = 1.dp, color = YtmPalette.SubtleDivider)
 
-            var isSwitchRowFocused by remember { mutableStateOf(false) }
+            var isSwitchRowFocused by rememberTvFocusState()
             Surface(
                 onClick = { onVolumeNormalizerToggled(!state.volumeNormalizerEnabled) },
                 color = Color.Transparent,
@@ -539,7 +452,7 @@ private fun BassAndNormalizerCard(
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = 48.dp)
-                    .onFocusChanged { isSwitchRowFocused = isTvMode && it.hasFocus }
+                    .trackTvFocus(isTvMode) { isSwitchRowFocused = it }
                     .semantics(mergeDescendants = true) {
                         role = Role.Switch
                         toggleableState = ToggleableState(state.volumeNormalizerEnabled)
@@ -653,7 +566,7 @@ private fun EqualizerCard(
                         } else {
                             preset == EqualizerPreset.FLAT
                         }
-                        var isFocused by remember { mutableStateOf(false) }
+                        var isFocused by rememberTvFocusState()
                         val borderColor = when {
                             isFocused -> YtmPalette.FocusRing
                             isSelected -> YtmPalette.ActiveBorder
@@ -667,7 +580,7 @@ private fun EqualizerCard(
                             border = BorderStroke(if (isFocused) 1.5.dp else 1.dp, borderColor),
                             modifier = Modifier
                                 .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
-                                .onFocusChanged { isFocused = isTvMode && it.hasFocus }
+                                .trackTvFocus(isTvMode) { isFocused = it }
                                 .semantics(mergeDescendants = true) {
                                     selected = isSelected
                                     contentDescription = "Preset equalizer ${preset.displayName}"
@@ -719,13 +632,7 @@ private fun EqualizerCard(
                         Box(
                             modifier = Modifier
                                 .weight(1f)
-                                .then(
-                                    if (isTvMode && isBandFocused) {
-                                        Modifier.border(1.5.dp, YtmPalette.FocusRing, RoundedCornerShape(10.dp))
-                                    } else {
-                                        Modifier
-                                    }
-                                ),
+                                .tvFocusBorder(isFocused = isTvMode && isBandFocused),
                             contentAlignment = Alignment.Center
                         ) {
                             Box(
@@ -754,7 +661,7 @@ private fun EqualizerCard(
                                 ),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .onFocusChanged { isBandFocused = isTvMode && it.hasFocus }
+                                    .trackTvFocus(isTvMode) { isBandFocused = it }
                                     .onPreviewKeyEvent { keyEvent ->
                                         if (keyEvent.type != KeyEventType.KeyDown) {
                                             return@onPreviewKeyEvent false

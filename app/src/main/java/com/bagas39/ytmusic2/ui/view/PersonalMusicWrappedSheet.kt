@@ -9,11 +9,9 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -22,18 +20,12 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -41,13 +33,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.onPreviewKeyEvent
-import androidx.compose.ui.input.key.type
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
@@ -64,11 +50,12 @@ import com.bagas39.ytmusic2.stats.ListeningStatsSummary
 import com.bagas39.ytmusic2.stats.SmartAutoDownloadMode
 import com.bagas39.ytmusic2.stats.StatsTimeWindow
 import com.bagas39.ytmusic2.stats.TrackStatEntry
+import com.bagas39.ytmusic2.ui.components.YtmSheetScaffold
+import com.bagas39.ytmusic2.ui.components.rememberTvFocusState
+import com.bagas39.ytmusic2.ui.components.trackTvFocus
 import com.bagas39.ytmusic2.ui.theme.YtmPalette
-import kotlin.coroutines.cancellation.CancellationException
-import kotlinx.coroutines.delay
+import com.bagas39.ytmusic2.ui.theme.rememberIsAndroidTv
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PersonalMusicWrappedSheet(
     visible: Boolean,
@@ -78,87 +65,15 @@ fun PersonalMusicWrappedSheet(
     onSelectSmartAutoDownloadMode: (SmartAutoDownloadMode) -> Unit,
     onClearHistoryClicked: () -> Unit
 ) {
-    var isRendered by remember { mutableStateOf(visible) }
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val closeFocusRequester = remember { FocusRequester() }
     val isTvMode = rememberIsAndroidTv()
 
-    LaunchedEffect(visible) {
-        if (visible) {
-            val wasAlreadyRendered = isRendered
-            isRendered = true
-            if (wasAlreadyRendered && (!sheetState.isVisible || sheetState.targetValue == SheetValue.Hidden)) {
-                try {
-                    sheetState.show()
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (_: Exception) {}
-            }
-        } else if (isRendered) {
-            try {
-                if (sheetState.isVisible) {
-                    sheetState.hide()
-                }
-                isRendered = false
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                isRendered = false
-            }
-        }
-    }
-
-    LaunchedEffect(visible, isRendered, isTvMode) {
-        if (visible && isRendered && isTvMode) {
-            delay(150L)
-            try {
-                closeFocusRequester.requestFocus()
-            } catch (_: Exception) {}
-        }
-    }
-
-    if (!visible && !isRendered) return
-
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = YtmPalette.SheetBg,
-        contentColor = YtmPalette.TextPrimary,
-        dragHandle = {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 10.dp, bottom = 6.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Surface(
-                    color = YtmPalette.ControlBorder,
-                    shape = RoundedCornerShape(2.dp),
-                    modifier = Modifier.size(width = 36.dp, height = 4.dp)
-                ) {}
-            }
-        },
-        modifier = Modifier.onPreviewKeyEvent { keyEvent ->
-            if (keyEvent.type == KeyEventType.KeyDown && keyEvent.key == Key.Escape) {
-                onDismiss()
-                true
-            } else {
-                false
-            }
-        }
+    YtmSheetScaffold(
+        visible = visible,
+        onDismiss = onDismiss,
+        initialFocusRequester = closeFocusRequester,
+        maxHeightFraction = 0.88f
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .fillMaxHeight(0.88f)
-                .navigationBarsPadding(),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Column(
-                modifier = Modifier
-                    .widthIn(max = 680.dp)
-                    .fillMaxWidth()
-            ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -184,13 +99,13 @@ fun PersonalMusicWrappedSheet(
                         )
                     }
 
-                    var isCloseFocused by remember { mutableStateOf(false) }
+                    var isCloseFocused by rememberTvFocusState()
                     OutlinedButton(
                         onClick = onDismiss,
                         modifier = Modifier
                             .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
                             .focusRequester(closeFocusRequester)
-                            .onFocusChanged { isCloseFocused = isTvMode && it.hasFocus }
+                            .trackTvFocus(isTvMode) { isCloseFocused = it }
                             .semantics { contentDescription = "Tutup panel Music Wrapped" },
                         shape = RoundedCornerShape(10.dp),
                         border = BorderStroke(
@@ -244,13 +159,13 @@ fun PersonalMusicWrappedSheet(
                     )
 
                     if (summary.allTimeTotalPlays > 0 || summary.allTimeTotalListenMs > 0L) {
-                        var isResetFocused by remember { mutableStateOf(false) }
+                        var isResetFocused by rememberTvFocusState()
                         OutlinedButton(
                             onClick = onClearHistoryClicked,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .heightIn(min = 44.dp)
-                                .onFocusChanged { isResetFocused = isTvMode && it.hasFocus }
+                                .trackTvFocus(isTvMode) { isResetFocused = it }
                                 .semantics {
                                     contentDescription = "Reset riwayat putaran lokal"
                                 },
@@ -273,8 +188,6 @@ fun PersonalMusicWrappedSheet(
                         }
                     }
                 }
-            }
-        }
     }
 }
 
@@ -290,7 +203,7 @@ private fun WrappedWindowSwitcher(
     ) {
         StatsTimeWindow.entries.forEach { window ->
             val isSelected = selectedWindow == window
-            var isFocused by remember { mutableStateOf(false) }
+            var isFocused by rememberTvFocusState()
             val borderColor = when {
                 isFocused -> YtmPalette.FocusRing
                 isSelected -> YtmPalette.ActiveBorder
@@ -304,7 +217,7 @@ private fun WrappedWindowSwitcher(
                 modifier = Modifier
                     .weight(1f)
                     .heightIn(min = 44.dp)
-                    .onFocusChanged { isFocused = isTvMode && it.hasFocus }
+                    .trackTvFocus(isTvMode) { isFocused = it }
                     .semantics(mergeDescendants = true) {
                         selected = isSelected
                         contentDescription = "Tampilkan statistik ${window.displayName}"
@@ -503,13 +416,13 @@ private fun WrappedEmptyStateCard(
                 lineHeight = 17.sp
             )
             if (hasOlderHistory) {
-                var isFocused by remember { mutableStateOf(false) }
+                var isFocused by rememberTvFocusState()
                 OutlinedButton(
                     onClick = { onSelectWindow(StatsTimeWindow.ALL_TIME) },
                     modifier = Modifier
                         .padding(top = 2.dp)
                         .heightIn(min = 44.dp)
-                        .onFocusChanged { isFocused = isTvMode && it.hasFocus }
+                        .trackTvFocus(isTvMode) { isFocused = it }
                         .semantics { contentDescription = "Pindah ke tab Semua Waktu" },
                     shape = RoundedCornerShape(10.dp),
                     border = BorderStroke(
@@ -790,7 +703,7 @@ private fun SmartAutoDownloadCard(
             ) {
                 SmartAutoDownloadMode.entries.forEach { mode ->
                     val isSelected = selectedMode == mode
-                    var isChipFocused by remember { mutableStateOf(false) }
+                    var isChipFocused by rememberTvFocusState()
                     val chipBorder = when {
                         isChipFocused -> YtmPalette.FocusRing
                         isSelected -> YtmPalette.ActiveBorder
@@ -809,7 +722,7 @@ private fun SmartAutoDownloadCard(
                         modifier = Modifier
                             .weight(1f)
                             .heightIn(min = 44.dp)
-                            .onFocusChanged { isChipFocused = isTvMode && it.hasFocus }
+                            .trackTvFocus(isTvMode) { isChipFocused = it }
                             .semantics(mergeDescendants = true) {
                                 selected = isSelected
                                 contentDescription = "Mode Smart Auto-Download: ${mode.displayName}"

@@ -1,5 +1,9 @@
 package com.bagas39.ytmusic2.ui.theme
 
+import android.app.UiModeManager
+import android.content.Context
+import android.content.pm.PackageManager
+import android.content.res.Configuration
 import androidx.compose.material.ripple.RippleAlpha
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.LocalRippleConfiguration
@@ -9,9 +13,29 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import com.bagas39.ytmusic2.ui.view.isAndroidTvDevice
+
+internal fun Context.isAndroidTvDevice(): Boolean {
+    val uiModeManager = getSystemService(Context.UI_MODE_SERVICE) as? UiModeManager
+    val isTvUiMode = uiModeManager?.currentModeType == Configuration.UI_MODE_TYPE_TELEVISION
+    @Suppress("DEPRECATION")
+    val hasTvFeature = packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK) ||
+        packageManager.hasSystemFeature(PackageManager.FEATURE_TELEVISION)
+    val noTouchscreen = !packageManager.hasSystemFeature(PackageManager.FEATURE_TOUCHSCREEN)
+    return isTvUiMode || hasTvFeature || noTouchscreen
+}
+
+val LocalIsAndroidTv = staticCompositionLocalOf<Boolean?> { null }
+
+@Composable
+internal fun rememberIsAndroidTv(): Boolean {
+    val provided = LocalIsAndroidTv.current
+    if (provided != null) return provided
+    val context = LocalContext.current
+    return remember(context) { context.isAndroidTvDevice() }
+}
 
 private val YtmDarkColorScheme = darkColorScheme(
     primary = YtmPalette.CrimsonPrimary,
@@ -44,6 +68,7 @@ fun YtmTheme(content: @Composable () -> Unit) {
         typography = YtmTypography
     ) {
         CompositionLocalProvider(
+            LocalIsAndroidTv provides isTvMode,
             LocalRippleConfiguration provides rippleConfig,
             content = content
         )

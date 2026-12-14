@@ -3,34 +3,25 @@ package com.bagas39.ytmusic2.ui.view
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -39,15 +30,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.onPreviewKeyEvent
-import androidx.compose.ui.input.key.type
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
@@ -62,13 +47,14 @@ import com.bagas39.ytmusic2.player.AudioQuality
 import com.bagas39.ytmusic2.stats.ListeningStatsFormatter
 import com.bagas39.ytmusic2.stats.ListeningStatsSummary
 import com.bagas39.ytmusic2.stats.StatsTimeWindow
+import com.bagas39.ytmusic2.ui.components.YtmSheetScaffold
+import com.bagas39.ytmusic2.ui.components.rememberTvFocusState
+import com.bagas39.ytmusic2.ui.components.trackTvFocus
 import com.bagas39.ytmusic2.ui.theme.YtmPalette
+import com.bagas39.ytmusic2.ui.theme.rememberIsAndroidTv
 import com.bagas39.ytmusic2.util.FormatUtils
-import kotlin.coroutines.cancellation.CancellationException
 import kotlin.math.abs
-import kotlinx.coroutines.delay
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ControlMenuSheet(
     visible: Boolean,
@@ -85,54 +71,9 @@ fun ControlMenuSheet(
     onAudioQualitySelected: (AudioQuality) -> Unit,
     onRequestAllFilesAccess: () -> Unit = {}
 ) {
-    var isRendered by remember { mutableStateOf(visible) }
     var pendingAction by remember { mutableStateOf<(() -> Unit)?>(null) }
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val closeFocusRequester = remember { FocusRequester() }
     val isTvMode = rememberIsAndroidTv()
-
-    LaunchedEffect(visible) {
-        if (visible) {
-            pendingAction = null
-            val wasAlreadyRendered = isRendered
-            isRendered = true
-            if (wasAlreadyRendered && (!sheetState.isVisible || sheetState.targetValue == SheetValue.Hidden)) {
-                try {
-                    sheetState.show()
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (_: Exception) {}
-            }
-        } else if (isRendered) {
-            try {
-                if (sheetState.isVisible) {
-                    sheetState.hide()
-                }
-                isRendered = false
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                isRendered = false
-            }
-        }
-    }
-
-    LaunchedEffect(visible, isRendered, isTvMode) {
-        if (visible && isRendered) {
-            if (isTvMode) {
-                delay(150L)
-                try {
-                    closeFocusRequester.requestFocus()
-                } catch (_: Exception) {}
-            }
-        } else if (!visible && !isRendered && pendingAction != null) {
-            val action = pendingAction
-            pendingAction = null
-            action?.invoke()
-        }
-    }
-
-    if (!visible && !isRendered) return
 
     val hasActiveEq = audioFxState.equalizerPreset != EqualizerPreset.FLAT &&
         audioFxState.effectiveBandGainsDb.any { abs(it) > 0.05f }
@@ -164,46 +105,18 @@ fun ControlMenuSheet(
         "Nonaktif · Atur otomatis berhenti"
     }
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = YtmPalette.SheetBg,
-        contentColor = YtmPalette.TextPrimary,
-        dragHandle = {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 10.dp, bottom = 6.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Surface(
-                    color = YtmPalette.ControlBorder,
-                    shape = RoundedCornerShape(2.dp),
-                    modifier = Modifier.size(width = 36.dp, height = 4.dp)
-                ) {}
-            }
-        },
-        modifier = Modifier.onPreviewKeyEvent { keyEvent ->
-            if (keyEvent.type == KeyEventType.KeyDown && keyEvent.key == Key.Escape) {
-                onDismiss()
-                true
-            } else {
-                false
-            }
+    YtmSheetScaffold(
+        visible = visible,
+        onDismiss = onDismiss,
+        initialFocusRequester = closeFocusRequester,
+        maxHeightFraction = 0.86f,
+        onShown = { pendingAction = null },
+        onHidden = {
+            val action = pendingAction
+            pendingAction = null
+            action?.invoke()
         }
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .fillMaxHeight(0.86f)
-                .navigationBarsPadding(),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Column(
-                modifier = Modifier
-                    .widthIn(max = 680.dp)
-                    .fillMaxWidth()
-            ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -229,13 +142,13 @@ fun ControlMenuSheet(
                         )
                     }
 
-                    var isCloseFocused by remember { mutableStateOf(false) }
+                    var isCloseFocused by rememberTvFocusState()
                     OutlinedButton(
                         onClick = onDismiss,
                         modifier = Modifier
                             .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
                             .focusRequester(closeFocusRequester)
-                            .onFocusChanged { isCloseFocused = isTvMode && it.hasFocus }
+                            .trackTvFocus(isTvMode) { isCloseFocused = it }
                             .semantics { contentDescription = "Tutup menu pengaturan" },
                         shape = RoundedCornerShape(10.dp),
                         border = BorderStroke(
@@ -371,7 +284,7 @@ fun ControlMenuSheet(
                                                 modifier = Modifier
                                                     .weight(1f)
                                                     .heightIn(min = 52.dp)
-                                                    .onFocusChanged { isChipFocused = isTvMode && it.hasFocus }
+                                                    .trackTvFocus(isTvMode) { isChipFocused = it }
                                                     .semantics(mergeDescendants = true) {
                                                         selected = isSelected
                                                         contentDescription = "${quality.displayName}, ${quality.bitrateLabel}"
@@ -424,8 +337,6 @@ fun ControlMenuSheet(
                         )
                     }
                 }
-            }
-        }
     }
 }
 
@@ -438,7 +349,7 @@ private fun MenuActionTile(
     onClick: () -> Unit
 ) {
     val isTvMode = rememberIsAndroidTv()
-    var isFocused by remember { mutableStateOf(false) }
+    var isFocused by rememberTvFocusState()
     val borderColor = when {
         isFocused -> YtmPalette.FocusRing
         isHighlighted -> YtmPalette.ActiveBorder
@@ -453,7 +364,7 @@ private fun MenuActionTile(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = 60.dp)
-            .onFocusChanged { isFocused = isTvMode && it.hasFocus }
+            .trackTvFocus(isTvMode) { isFocused = it }
             .semantics(mergeDescendants = true) {
                 contentDescription = contentDescriptionText
             }

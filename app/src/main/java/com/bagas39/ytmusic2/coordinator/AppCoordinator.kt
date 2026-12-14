@@ -72,6 +72,7 @@ class AppCoordinator(private val activity: AppCompatActivity) {
     private var selectedWrappedWindow: StatsTimeWindow = StatsTimeWindow.LAST_7_DAYS
     @Volatile private var isActivityVisible: Boolean = false
     @Volatile private var isCoordinatorDestroyed: Boolean = false
+    private var backgroundScriptsInjected: Boolean = false
 
     private val audioManager: AudioManager? by lazy {
         activity.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
@@ -1159,6 +1160,7 @@ class AppCoordinator(private val activity: AppCompatActivity) {
 
     fun onResume() {
         isActivityVisible = true
+        backgroundScriptsInjected = false
         if (::playbackSession.isInitialized) {
             playbackSession.setActivityVisible(true)
         }
@@ -1179,32 +1181,11 @@ class AppCoordinator(private val activity: AppCompatActivity) {
         }
     }
 
-    fun onPause() {
-        isActivityVisible = false
-        if (::playbackSession.isInitialized) {
-            playbackSession.setActivityVisible(false)
-        }
-        if (::listeningStats.isInitialized) {
-            listeningStats.flushAndPersist()
-        }
-        if (::streamOptimizer.isInitialized) {
-            streamOptimizer.setWindowFocused(false)
-        }
-        if (::webManager.isInitialized) {
-            webManager.injectBypassScript()
-        }
-        if (::adSkipObserver.isInitialized) {
-            adSkipObserver.injectObserverScript()
-        }
-        if (::streamOptimizer.isInitialized) {
-            streamOptimizer.injectOptimizerScript()
-        }
-        if (::audioFxManager.isInitialized) {
-            audioFxManager.injectWebAudioFx()
-        }
-    }
+    fun onPause() = handleBackgroundTransition()
 
-    fun onStop() {
+    fun onStop() = handleBackgroundTransition()
+
+    private fun handleBackgroundTransition() {
         isActivityVisible = false
         if (::playbackSession.isInitialized) {
             playbackSession.setActivityVisible(false)
@@ -1215,17 +1196,20 @@ class AppCoordinator(private val activity: AppCompatActivity) {
         if (::streamOptimizer.isInitialized) {
             streamOptimizer.setWindowFocused(false)
         }
-        if (::webManager.isInitialized) {
-            webManager.injectBypassScript()
-        }
-        if (::adSkipObserver.isInitialized) {
-            adSkipObserver.injectObserverScript()
-        }
-        if (::streamOptimizer.isInitialized) {
-            streamOptimizer.injectOptimizerScript()
-        }
-        if (::audioFxManager.isInitialized) {
-            audioFxManager.injectWebAudioFx()
+        if (!backgroundScriptsInjected) {
+            backgroundScriptsInjected = true
+            if (::webManager.isInitialized) {
+                webManager.injectBypassScript()
+            }
+            if (::adSkipObserver.isInitialized) {
+                adSkipObserver.injectObserverScript()
+            }
+            if (::streamOptimizer.isInitialized) {
+                streamOptimizer.injectOptimizerScript()
+            }
+            if (::audioFxManager.isInitialized) {
+                audioFxManager.injectWebAudioFx()
+            }
         }
     }
 

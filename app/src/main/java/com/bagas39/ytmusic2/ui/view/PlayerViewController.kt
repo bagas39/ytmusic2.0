@@ -1,19 +1,13 @@
 package com.bagas39.ytmusic2.ui.view
 
 import android.app.Activity
-import android.app.UiModeManager
-import android.content.Context
-import android.content.pm.PackageManager
-import android.content.res.Configuration
 import android.view.View
 import android.view.ViewGroup
-import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.ComposeView
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import com.bagas39.ytmusic2.R
 import com.bagas39.ytmusic2.audiofx.AudioFxState
@@ -26,22 +20,7 @@ import com.bagas39.ytmusic2.stats.ListeningStatsSummary
 import com.bagas39.ytmusic2.stats.SmartAutoDownloadMode
 import com.bagas39.ytmusic2.stats.StatsTimeWindow
 import com.bagas39.ytmusic2.ui.theme.YtmTheme
-
-internal fun Context.isAndroidTvDevice(): Boolean {
-    val uiModeManager = getSystemService(Context.UI_MODE_SERVICE) as? UiModeManager
-    val isTvUiMode = uiModeManager?.currentModeType == Configuration.UI_MODE_TYPE_TELEVISION
-    @Suppress("DEPRECATION")
-    val hasTvFeature = packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK) ||
-        packageManager.hasSystemFeature(PackageManager.FEATURE_TELEVISION)
-    val noTouchscreen = !packageManager.hasSystemFeature(PackageManager.FEATURE_TOUCHSCREEN)
-    return isTvUiMode || hasTvFeature || noTouchscreen
-}
-
-@Composable
-internal fun rememberIsAndroidTv(): Boolean {
-    val context = LocalContext.current
-    return remember(context) { context.isAndroidTvDevice() }
-}
+import com.bagas39.ytmusic2.ui.theme.isAndroidTvDevice
 
 class PlayerViewController(private val rootView: View) {
 
