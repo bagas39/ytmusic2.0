@@ -1,8 +1,5 @@
 package com.bagas39.ytmusic2.ui
 
-import android.content.Context
-import android.widget.FrameLayout
-import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.assertIsSelected
@@ -11,8 +8,6 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
-import androidx.test.core.app.ApplicationProvider
-import com.bagas39.ytmusic2.R
 import com.bagas39.ytmusic2.audiofx.AudioFxState
 import com.bagas39.ytmusic2.audiofx.EqualizerPreset
 import com.bagas39.ytmusic2.audiofx.SpeedPreset
@@ -32,7 +27,8 @@ import com.bagas39.ytmusic2.ui.view.KaraokeLyricsBottomSheet
 import com.bagas39.ytmusic2.ui.view.LyricsUiState
 import com.bagas39.ytmusic2.ui.view.OledAmbientModeOverlay
 import com.bagas39.ytmusic2.ui.view.PersonalMusicWrappedSheet
-import com.bagas39.ytmusic2.ui.view.PlayerViewController
+import com.bagas39.ytmusic2.ui.view.PlayerUiState
+import com.bagas39.ytmusic2.ui.view.YtmModernControlDock
 import com.bagas39.ytmusic2.ui.view.YtmShieldStatsSheet
 import com.github.takahirom.roborazzi.RoborazziOptions
 import com.github.takahirom.roborazzi.captureRoboImage
@@ -366,23 +362,24 @@ class UiRegressionAndSnapshotTest {
 
     @Test
     fun controlDockOffline_phone_usesIconTransportNoAutoFocusAndMatchesSnapshot() {
-        val context = ApplicationProvider.getApplicationContext<Context>()
-        val root = FrameLayout(context).apply {
-            addView(ComposeView(context).apply { id = R.id.composeControlDock })
-        }
-        val controller = PlayerViewController(root).apply {
-            showOfflinePlayer("Hindia - Evaluasi.mp3", 180_000)
-            updateProgress(45_000)
-            updatePlayPauseButton(true)
-            updatePlaybackModes(isShuffle = true, repeatMode = RepeatMode.ALL)
-            setOfflineHasLocalLyrics(true)
-            setInitialAdStats(14, 210)
-        }
+        val state = PlayerUiState(
+            offlineVisible = true,
+            offlineTitle = "Hindia - Evaluasi.mp3",
+            offlineCurrentMs = 45_000,
+            offlineTotalMs = 180_000,
+            sliderDragValue = 45_000f,
+            offlineIsPlaying = true,
+            isShuffle = true,
+            repeatMode = RepeatMode.ALL,
+            offlineHasLocalLyrics = true,
+            adSkipTotalCount = 14,
+            adSkipTotalSeconds = 210
+        )
 
         composeRule.mainClock.autoAdvance = false
         composeRule.setContent {
             YtmTheme {
-                controller.YtmModernControlDock()
+                YtmModernControlDock(state = state)
             }
         }
         composeRule.mainClock.advanceTimeBy(500L)
