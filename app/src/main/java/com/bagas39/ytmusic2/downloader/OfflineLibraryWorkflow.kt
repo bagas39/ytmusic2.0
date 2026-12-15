@@ -5,6 +5,13 @@ import com.bagas39.ytmusic2.stats.AutoDownloadCandidate
 import com.bagas39.ytmusic2.stats.SmartAutoDownloadMode
 import java.io.File
 import java.util.Locale
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 data class DownloadRequest(
     val videoId: String,
@@ -119,8 +126,14 @@ interface OfflineLibraryHostPort {
 class OfflineLibraryWorkflow(
     private val downloader: DownloadExecutionPort,
     private val storage: OfflineLibraryStoragePort,
-    private val host: OfflineLibraryHostPort
+    private val host: OfflineLibraryHostPort,
+    scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined),
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.Unconfined,
+    private val mainDispatcher: CoroutineDispatcher = Dispatchers.Unconfined
 ) {
+    private val workflowJob = SupervisorJob(scope.coroutineContext[Job])
+    private val workflowScope = CoroutineScope(scope.coroutineContext + workflowJob + mainDispatcher)
+    private var showOfflineFilesJob: Job? = null
     private var isSmartDownloadDialogShowing: Boolean = false
     private var pendingSmartDownloadCandidate: AutoDownloadCandidate? = null
     private val inFlightSmartDownloadCheckKeys = mutableSetOf<String>()
@@ -214,28 +227,37 @@ class OfflineLibraryWorkflow(
 
     fun showOfflineFiles() {
         if (destroyed) return
-        val files = storage.getOfflineAudioFiles()
-        host.updateOfflinePlaylist(files)
-
-        host.showOfflineFilesDialog(
-            files = files,
-            storagePath = storage.getDownloadDirPath(),
-            hasLyricsPredicate = { file -> storage.hasLocalLyrics(file) },
-            onSelectFileIndex = { which -> showFileActions(which, files) },
-            onBatchDeleteClicked = {
-                host.showBatchDeleteDialog(
-                    files = files,
-                    hasLyricsPredicate = { file -> storage.hasLocalLyrics(file) },
-                    onConfirmBatchDelete = { selectedFiles -> performBatchDelete(selectedFiles) }
-                )
-            },
-            onOpenFolder = { storage.openDownloadFolder() },
-            onRequestAllFilesAccess = if (shouldOfferAllFilesAccess()) {
-                { launchAllFilesAccessSettings(reopenOfflineOnReturn = true) }
-            } else {
-                null
+        showOfflineFilesJob?.cancel()
+        showOfflineFilesJob = workflowScope.launch {
+            val (files, storagePath, lyricsAvailability) = withContext(ioDispatcher) {
+                val scanned = storage.getOfflineAudioFiles()
+                val path = storage.getDownloadDirPath()
+                val lyricsMap = scanned.associate { it.absolutePath to storage.hasLocalLyrics(it) }
+                Triple(scanned, path, lyricsMap)
             }
-        )
+            if (destroyed || host.isCoordinatorDestroyed()) return@launch
+            host.updateOfflinePlaylist(files)
+
+            host.showOfflineFilesDialog(
+                files = files,
+                storagePath = storagePath,
+                hasLyricsPredicate = { file -> lyricsAvailability[file.absolutePath] ?: false },
+                onSelectFileIndex = { which -> showFileActions(which, files) },
+                onBatchDeleteClicked = {
+                    host.showBatchDeleteDialog(
+                        files = files,
+                        hasLyricsPredicate = { file -> lyricsAvailability[file.absolutePath] ?: false },
+                        onConfirmBatchDelete = { selectedFiles -> performBatchDelete(selectedFiles) }
+                    )
+                },
+                onOpenFolder = { storage.openDownloadFolder() },
+                onRequestAllFilesAccess = if (shouldOfferAllFilesAccess()) {
+                    { launchAllFilesAccessSettings(reopenOfflineOnReturn = true) }
+                } else {
+                    null
+                }
+            )
+        }
     }
 
     fun shouldOfferAllFilesAccess(): Boolean =
@@ -264,13 +286,17 @@ class OfflineLibraryWorkflow(
             val shouldReopenOffline = reopenOfflineDialogAfterAllFilesAccess
             reopenOfflineDialogAfterAllFilesAccess = false
             if (storage.hasAllFilesAccess()) {
-                if (!host.isCoordinatorDestroyed()) {
-                    host.updateOfflinePlaylist(storage.getOfflineAudioFiles())
-                }
-                storage.cleanupStrayThumbnailsAsync()
-                host.showToast("Akses semua file aktif — daftar lagu offline diperbarui.")
-                if (shouldReopenOffline) {
-                    showOfflineFiles()
+                workflowScope.launch {
+                    val files = withContext(ioDispatcher) {
+                        storage.getOfflineAudioFiles()
+                    }
+                    if (destroyed || host.isCoordinatorDestroyed()) return@launch
+                    host.updateOfflinePlaylist(files)
+                    storage.cleanupStrayThumbnailsAsync()
+                    host.showToast("Akses semua file aktif — daftar lagu offline diperbarui.")
+                    if (shouldReopenOffline) {
+                        showOfflineFiles()
+                    }
                 }
             }
         }
@@ -310,11 +336,25 @@ class OfflineLibraryWorkflow(
 
     fun destroy() {
         destroyed = true
+        showOfflineFilesJob = null
+        workflowJob.cancel()
         pendingSmartDownloadCandidate = null
         inFlightSmartDownloadCheckKeys.clear()
         isSmartDownloadDialogShowing = false
         pendingAllFilesAccessReturn = false
         reopenOfflineDialogAfterAllFilesAccess = false
+    }
+
+    private fun refreshOfflinePlaylistAsync() {
+        if (destroyed || host.isCoordinatorDestroyed()) return
+        workflowScope.launch {
+            val files = withContext(ioDispatcher) {
+                storage.getOfflineAudioFiles()
+            }
+            if (!destroyed && !host.isCoordinatorDestroyed()) {
+                host.updateOfflinePlaylist(files)
+            }
+        }
     }
 
     private fun enqueueDownload(request: DownloadRequest) {
@@ -368,9 +408,7 @@ class OfflineLibraryWorkflow(
                 if (!destroyed && host.isUiActive()) {
                     host.showToast("Selesai unduh: $displayTitle", longDuration = true)
                 }
-                if (!destroyed && !host.isCoordinatorDestroyed()) {
-                    host.updateOfflinePlaylist(storage.getOfflineAudioFiles())
-                }
+                refreshOfflinePlaylistAsync()
             },
             onPartialSuccess = { _, savedFileName, warning ->
                 if (!destroyed && host.isUiActive()) {
@@ -379,9 +417,7 @@ class OfflineLibraryWorkflow(
                         longDuration = true
                     )
                 }
-                if (!destroyed && !host.isCoordinatorDestroyed()) {
-                    host.updateOfflinePlaylist(storage.getOfflineAudioFiles())
-                }
+                refreshOfflinePlaylistAsync()
             },
             onError = { _, error ->
                 if (!destroyed && !request.isAutomatic && host.isUiActive()) {
@@ -403,104 +439,125 @@ class OfflineLibraryWorkflow(
     }
 
     private fun showFileActions(index: Int, files: List<File>) {
-        if (index !in files.indices) return
+        if (destroyed || index !in files.indices) return
         val file = files[index]
-        val hasLyrics = storage.hasLocalLyrics(file)
+        workflowScope.launch {
+            val hasLyrics = withContext(ioDispatcher) { storage.hasLocalLyrics(file) }
+            if (destroyed || host.isCoordinatorDestroyed()) return@launch
 
-        host.showFileActionDialog(
-            file = file,
-            hasLyrics = hasLyrics,
-            onPlay = {
-                host.playOfflineAtIndex(index, files)
-                host.showToast("Memutar: ${file.name}")
-            },
-            onOpenWith = { storage.openFileWithExternalApp(file) },
-            onShare = { storage.shareFile(file) },
-            onDownloadLyrics = {
-                if (host.isUiActive()) {
-                    host.showToast("Mencari lirik untuk ${file.nameWithoutExtension}...")
-                }
-                storage.fetchAndSaveLyricsForFile(file) { result ->
-                    if (destroyed || !host.isUiActive()) {
-                        return@fetchAndSaveLyricsForFile
+            host.showFileActionDialog(
+                file = file,
+                hasLyrics = hasLyrics,
+                onPlay = {
+                    host.playOfflineAtIndex(index, files)
+                    host.showToast("Memutar: ${file.name}")
+                },
+                onOpenWith = { storage.openFileWithExternalApp(file) },
+                onShare = { storage.shareFile(file) },
+                onDownloadLyrics = {
+                    if (host.isUiActive()) {
+                        host.showToast("Mencari lirik untuk ${file.nameWithoutExtension}...")
                     }
-                    if (result != null && result.rawLrc.isNotBlank()) {
-                        host.onLocalLyricsSaved(file)
-                        val statusMsg = if (result.isSynced) {
-                            "Lirik karaoke (.lrc) tersimpan di YTMusic2/Lyrics"
-                        } else {
-                            "Lirik teks tersimpan di YTMusic2/Lyrics"
+                    storage.fetchAndSaveLyricsForFile(file) { result ->
+                        if (destroyed || !host.isUiActive()) {
+                            return@fetchAndSaveLyricsForFile
                         }
-                        host.showToast(statusMsg)
-                    } else {
-                        host.showToast("Lirik tidak ditemukan di LRCLIB")
+                        if (result != null && result.rawLrc.isNotBlank()) {
+                            host.onLocalLyricsSaved(file)
+                            val statusMsg = if (result.isSynced) {
+                                "Lirik karaoke (.lrc) tersimpan di YTMusic2/Lyrics"
+                            } else {
+                                "Lirik teks tersimpan di YTMusic2/Lyrics"
+                            }
+                            host.showToast(statusMsg)
+                        } else {
+                            host.showToast("Lirik tidak ditemukan di LRCLIB")
+                        }
                     }
-                }
-            },
-            onDeleteLyricsOnly = {
-                if (storage.deleteLocalLyrics(file)) {
-                    host.onLocalLyricsDeleted(file)
-                    host.showToast("File lirik (.lrc) dihapus")
-                } else {
-                    host.showToast("File lirik tidak ditemukan")
-                }
-            },
-            onDelete = { confirmDelete(file) }
-        )
+                },
+                onDeleteLyricsOnly = {
+                    workflowScope.launch {
+                        val deleted = withContext(ioDispatcher) { storage.deleteLocalLyrics(file) }
+                        if (destroyed) return@launch
+                        if (deleted) {
+                            host.onLocalLyricsDeleted(file)
+                            host.showToast("File lirik (.lrc) dihapus")
+                        } else {
+                            host.showToast("File lirik tidak ditemukan")
+                        }
+                    }
+                },
+                onDelete = { confirmDelete(file) }
+            )
+        }
     }
 
     private fun confirmDelete(file: File) {
         host.showDeleteConfirmDialog(file) {
+            if (destroyed) return@showDeleteConfirmDialog
             if (host.activeOfflineFilePath() == file.absolutePath) {
                 host.stopOfflinePlayback()
             }
-            if (storage.deleteSongAndCompanions(file)) {
-                storage.deleteLocalLyrics(file)
-                host.showToast("Lagu & file pendamping dihapus")
-                showOfflineFiles()
-            } else if (shouldOfferAllFilesAccess()) {
-                host.showAllFilesAccessPromptDialog(
-                    reason = "File '${file.name}' tidak dapat dihapus karena berasal dari instalasi sebelumnya atau aplikasi lain. Aktifkan Akses Semua File untuk mengelolanya.",
-                    onOpenSettings = { launchAllFilesAccessSettings(reopenOfflineOnReturn = true) }
-                )
-            } else {
-                host.showToast("Gagal menghapus file")
+            workflowScope.launch {
+                val deleted = withContext(ioDispatcher) {
+                    val songDeleted = storage.deleteSongAndCompanions(file)
+                    if (songDeleted) {
+                        storage.deleteLocalLyrics(file)
+                    }
+                    songDeleted
+                }
+                if (destroyed) return@launch
+                if (deleted) {
+                    host.showToast("Lagu & file pendamping dihapus")
+                    showOfflineFiles()
+                } else if (shouldOfferAllFilesAccess()) {
+                    host.showAllFilesAccessPromptDialog(
+                        reason = "File '${file.name}' tidak dapat dihapus karena berasal dari instalasi sebelumnya atau aplikasi lain. Aktifkan Akses Semua File untuk mengelolanya.",
+                        onOpenSettings = { launchAllFilesAccessSettings(reopenOfflineOnReturn = true) }
+                    )
+                } else {
+                    host.showToast("Gagal menghapus file")
+                }
             }
         }
     }
 
     private fun performBatchDelete(selectedFiles: List<File>) {
-        if (selectedFiles.isEmpty()) return
+        if (destroyed || selectedFiles.isEmpty()) return
 
         val activePath = host.activeOfflineFilePath()
         if (activePath != null && selectedFiles.any { it.absolutePath == activePath }) {
             host.stopOfflinePlayback()
         }
 
-        var deletedCount = 0
-        for (file in selectedFiles) {
-            if (storage.deleteSongAndCompanions(file)) {
-                storage.deleteLocalLyrics(file)
-                deletedCount++
+        workflowScope.launch {
+            val (deletedCount, remainingFiles) = withContext(ioDispatcher) {
+                var count = 0
+                for (file in selectedFiles) {
+                    if (storage.deleteSongAndCompanions(file)) {
+                        storage.deleteLocalLyrics(file)
+                        count++
+                    }
+                }
+                count to storage.getOfflineAudioFiles()
             }
-        }
+            if (destroyed) return@launch
+            host.updateOfflinePlaylist(remainingFiles)
 
-        val remainingFiles = storage.getOfflineAudioFiles()
-        host.updateOfflinePlaylist(remainingFiles)
+            if (deletedCount > 0) {
+                host.showToast("Berhasil menghapus $deletedCount lagu beserta atributnya")
+            } else if (shouldOfferAllFilesAccess()) {
+                host.showAllFilesAccessPromptDialog(
+                    reason = ALL_FILES_BATCH_DELETE_REASON,
+                    onOpenSettings = { launchAllFilesAccessSettings(reopenOfflineOnReturn = true) }
+                )
+            } else {
+                host.showToast("Gagal menghapus file terpilih")
+            }
 
-        if (deletedCount > 0) {
-            host.showToast("Berhasil menghapus $deletedCount lagu beserta atributnya")
-        } else if (shouldOfferAllFilesAccess()) {
-            host.showAllFilesAccessPromptDialog(
-                reason = ALL_FILES_BATCH_DELETE_REASON,
-                onOpenSettings = { launchAllFilesAccessSettings(reopenOfflineOnReturn = true) }
-            )
-        } else {
-            host.showToast("Gagal menghapus file terpilih")
-        }
-
-        if (remainingFiles.isNotEmpty()) {
-            showOfflineFiles()
+            if (remainingFiles.isNotEmpty()) {
+                showOfflineFiles()
+            }
         }
     }
 

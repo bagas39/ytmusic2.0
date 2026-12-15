@@ -11,6 +11,10 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runTest
 
 class OfflineLibraryWorkflowTest {
 
@@ -605,5 +609,149 @@ class OfflineLibraryWorkflowTest {
         host.lastFileActions!!.onDeleteLyricsOnly()
         assertEquals(listOf(track), host.lyricsDeletedFiles)
         assertEquals("File lirik (.lrc) dihapus", host.toasts.last().first)
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun showOfflineFiles_runsScanOffMainThreadAndUpdatesHostOnMainDispatcher() = runTest {
+        val ioDispatcher = StandardTestDispatcher(testScheduler)
+        val mainDispatcher = StandardTestDispatcher(testScheduler)
+        val downloader = FakeDownloadPort()
+        val storage = FakeStoragePort().apply {
+            val song = File("offline/Starlight.mp3")
+            offlineFiles = listOf(song)
+            localLyricsPaths.add(song.absolutePath)
+        }
+        val host = FakeHostPort()
+        val workflow = OfflineLibraryWorkflow(
+            downloader = downloader,
+            storage = storage,
+            host = host,
+            scope = this,
+            ioDispatcher = ioDispatcher,
+            mainDispatcher = mainDispatcher
+        )
+
+        try {
+            workflow.showOfflineFiles()
+            assertEquals(0, host.offlineDialogCount)
+
+            advanceUntilIdle()
+            assertEquals(1, host.offlineDialogCount)
+            assertEquals(1, host.playlistsUpdated.single().size)
+        } finally {
+            workflow.destroy()
+        }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun showOfflineFiles_doubleCallCancelsPriorPendingScan() = runTest {
+        val ioDispatcher = StandardTestDispatcher(testScheduler)
+        val mainDispatcher = StandardTestDispatcher(testScheduler)
+        val downloader = FakeDownloadPort()
+        val storage = FakeStoragePort().apply {
+            offlineFiles = listOf(File("offline/Starlight.mp3"))
+        }
+        val host = FakeHostPort()
+        val workflow = OfflineLibraryWorkflow(
+            downloader = downloader,
+            storage = storage,
+            host = host,
+            scope = this,
+            ioDispatcher = ioDispatcher,
+            mainDispatcher = mainDispatcher
+        )
+
+        try {
+            workflow.showOfflineFiles()
+            workflow.showOfflineFiles()
+            advanceUntilIdle()
+
+            assertEquals(1, host.offlineDialogCount)
+        } finally {
+            workflow.destroy()
+        }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun showOfflineFiles_destroyCancelsInFlightScanWithoutOpeningDialog() = runTest {
+        val ioDispatcher = StandardTestDispatcher(testScheduler)
+        val mainDispatcher = StandardTestDispatcher(testScheduler)
+        val downloader = FakeDownloadPort()
+        val storage = FakeStoragePort().apply {
+            offlineFiles = listOf(File("offline/Starlight.mp3"))
+        }
+        val host = FakeHostPort()
+        val workflow = OfflineLibraryWorkflow(
+            downloader = downloader,
+            storage = storage,
+            host = host,
+            scope = this,
+            ioDispatcher = ioDispatcher,
+            mainDispatcher = mainDispatcher
+        )
+
+        workflow.showOfflineFiles()
+        workflow.destroy()
+        advanceUntilIdle()
+
+        assertEquals(0, host.offlineDialogCount)
+        assertTrue(host.playlistsUpdated.isEmpty())
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun confirmAndBatchDelete_executeFileDeletionOffMainThreadAndRefreshUiAfterward() = runTest {
+        val ioDispatcher = StandardTestDispatcher(testScheduler)
+        val mainDispatcher = StandardTestDispatcher(testScheduler)
+        val downloader = FakeDownloadPort()
+        val trackA = File("offline/A.mp3")
+        val trackB = File("offline/B.mp3")
+        val trackC = File("offline/C.mp3")
+        val storage = FakeStoragePort().apply {
+            offlineFiles = listOf(trackA, trackB, trackC)
+            deletablePaths.add(trackA.absolutePath)
+            deletablePaths.add(trackB.absolutePath)
+        }
+        val host = FakeHostPort().apply {
+            activeFilePath = trackA.absolutePath
+        }
+        val workflow = OfflineLibraryWorkflow(
+            downloader = downloader,
+            storage = storage,
+            host = host,
+            scope = this,
+            ioDispatcher = ioDispatcher,
+            mainDispatcher = mainDispatcher
+        )
+
+        try {
+            workflow.showOfflineFiles()
+            advanceUntilIdle()
+
+            host.lastOfflineOnSelect!!.invoke(0)
+            advanceUntilIdle()
+            host.lastFileActions!!.onDelete()
+            host.lastDeleteConfirm!!.invoke()
+            assertEquals(1, host.stopPlaybackCount)
+            assertTrue(storage.deletedSongs.isEmpty())
+
+            advanceUntilIdle()
+            assertEquals(listOf(trackA), storage.deletedSongs)
+            assertEquals(2, host.offlineDialogCount)
+
+            host.lastOfflineOnBatchDelete!!.invoke()
+            host.lastBatchDeleteConfirm!!.invoke(listOf(trackB))
+            assertEquals(listOf(trackA), storage.deletedSongs)
+
+            advanceUntilIdle()
+            assertEquals(listOf(trackA, trackB), storage.deletedSongs)
+            assertEquals(listOf(trackC), host.playlistsUpdated.last())
+            assertEquals(3, host.offlineDialogCount)
+        } finally {
+            workflow.destroy()
+        }
     }
 }

@@ -6,8 +6,6 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.os.Build
-import android.os.Handler
-import android.os.Looper
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import com.bagas39.ytmusic2.MainActivity
@@ -18,12 +16,22 @@ import com.yausername.youtubedl_android.YoutubeDL
 import com.yausername.youtubedl_android.YoutubeDLRequest
 import java.io.File
 import java.util.concurrent.ConcurrentLinkedQueue
-import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
-import kotlin.concurrent.thread
+import kotlin.coroutines.cancellation.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
-class SongDownloader(context: Context) {
+class SongDownloader(
+    context: Context,
+    private val mainDispatcher: CoroutineDispatcher = Dispatchers.Main.immediate
+) {
 
     companion object {
         const val DOWNLOAD_CHANNEL_ID = "ytm_download_channel"
@@ -150,7 +158,7 @@ class SongDownloader(context: Context) {
     }
 
     private val appContext: Context = context.applicationContext
-    private val mainHandler = Handler(Looper.getMainLooper())
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val queue = ConcurrentLinkedQueue<DownloadTask>()
     private val pendingDuplicateChecks = HashSet<String>()
     private val activeDupCheckTokens = HashMap<String, Long>()
@@ -171,7 +179,8 @@ class SongDownloader(context: Context) {
     private var initErrorMessage: String? = null
 
     @Volatile
-    private var initDoneLatch = CountDownLatch(0)
+    private var initDeferred: CompletableDeferred<Unit> =
+        CompletableDeferred<Unit>().apply { complete(Unit) }
 
     @Volatile
     var isBusy: Boolean = false
@@ -190,19 +199,25 @@ class SongDownloader(context: Context) {
         createDownloadNotificationChannel()
     }
 
+    private fun postToMain(block: () -> Unit) {
+        scope.launch(mainDispatcher) {
+            block()
+        }
+    }
+
     fun init(onInitFailed: ((String) -> Unit)? = null) {
         if (isInitialized || isInitializing) return
-        val latch = CountDownLatch(1)
+        val deferred = CompletableDeferred<Unit>()
         synchronized(this) {
             if (isInitialized || isInitializing) return
             isInitializing = true
             initFailed = false
             initErrorMessage = null
-            initDoneLatch = latch
+            initDeferred = deferred
         }
 
         try {
-            thread(name = "ytm-ytdlp-init") {
+            scope.launch(Dispatchers.IO) {
                 try {
                     synchronized(ytdlpLock) {
                         if (!isInitialized) {
@@ -217,16 +232,18 @@ class SongDownloader(context: Context) {
                             isInitialized = true
                         }
                     }
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Throwable) {
                     val msg = e.message ?: "Gagal inisialisasi yt-dlp"
                     initFailed = true
                     initErrorMessage = msg
-                    mainHandler.post {
+                    postToMain {
                         onInitFailed?.invoke(msg)
                     }
                 } finally {
                     isInitializing = false
-                    latch.countDown()
+                    deferred.complete(Unit)
                 }
 
                 if (isInitialized && !initFailed) {
@@ -234,6 +251,8 @@ class SongDownloader(context: Context) {
                         synchronized(ytdlpLock) {
                             YoutubeDL.getInstance().updateYoutubeDL(appContext, YoutubeDL.UpdateChannel.STABLE)
                         }
+                    } catch (e: CancellationException) {
+                        throw e
                     } catch (_: Exception) {}
                 }
             }
@@ -242,8 +261,8 @@ class SongDownloader(context: Context) {
             val msg = e.message ?: "Gagal inisialisasi yt-dlp"
             initFailed = true
             initErrorMessage = msg
-            latch.countDown()
-            mainHandler.post {
+            deferred.complete(Unit)
+            postToMain {
                 onInitFailed?.invoke(msg)
             }
         }
@@ -284,13 +303,13 @@ class SongDownloader(context: Context) {
         var dupCheckToken = 0L
         val shouldCheckDuplicate = synchronized(this) {
             if (activeVideoId == videoId) {
-                mainHandler.post {
+                postToMain {
                     onError?.invoke(displayTitle, "Lagu ini sedang dalam proses pengunduhan")
                 }
                 return
             }
             if (queue.any { it.videoId == videoId }) {
-                mainHandler.post {
+                postToMain {
                     onError?.invoke(displayTitle, "Lagu sudah ada di antrean unduhan")
                 }
                 return
@@ -313,10 +332,12 @@ class SongDownloader(context: Context) {
         if (shouldCheckDuplicate) {
             val assignedToken = dupCheckToken
             try {
-                thread(name = "ytm-dl-dup-check") {
+                scope.launch(Dispatchers.IO) {
                     try {
                         val duplicate = try {
                             findDuplicateFile(title, artist)
+                        } catch (e: CancellationException) {
+                            throw e
                         } catch (_: Exception) {
                             null
                         }
@@ -325,7 +346,7 @@ class SongDownloader(context: Context) {
                         }
                         if (stillActive) {
                             if (duplicate != null) {
-                                mainHandler.post {
+                                postToMain {
                                     onDuplicateFound?.invoke(duplicate)
                                 }
                             } else {
@@ -349,7 +370,7 @@ class SongDownloader(context: Context) {
                     pendingDuplicateChecks.remove(videoId)
                 }
                 val msg = e.message ?: "Gagal memulai pemeriksaan duplikat"
-                mainHandler.post {
+                postToMain {
                     onError?.invoke(displayTitle, msg)
                 }
             }
@@ -367,13 +388,13 @@ class SongDownloader(context: Context) {
     ) {
         synchronized(this) {
             if (activeVideoId == task.videoId) {
-                mainHandler.post {
+                postToMain {
                     onError?.invoke(displayTitle, "Lagu ini sedang dalam proses pengunduhan")
                 }
                 return
             }
             if (queue.any { it.videoId == task.videoId }) {
-                mainHandler.post {
+                postToMain {
                     onError?.invoke(displayTitle, "Lagu sudah ada di antrean unduhan")
                 }
                 return
@@ -382,7 +403,7 @@ class SongDownloader(context: Context) {
             if (isBusy) {
                 queue.add(task)
                 val position = queue.size
-                mainHandler.post {
+                postToMain {
                     onQueued?.invoke(displayTitle, position)
                 }
             } else {
@@ -411,7 +432,7 @@ class SongDownloader(context: Context) {
     private fun processTask(task: DownloadTask) {
         val displayTitle = if (task.title.isNotBlank()) task.title else "Lagu (${task.videoId})"
 
-        mainHandler.post {
+        postToMain {
             task.onStart?.invoke(displayTitle)
         }
 
@@ -424,24 +445,21 @@ class SongDownloader(context: Context) {
         )
 
         try {
-            thread(name = "ytm-song-dl") {
+            scope.launch(Dispatchers.IO) {
                 runTaskInBackground(task, displayTitle)
             }
         } catch (e: Throwable) {
-            val posted = mainHandler.post {
+            postToMain {
                 try {
                     task.onError?.invoke(displayTitle, e.message ?: "Gagal memulai unduhan")
                 } finally {
                     processNextInQueue()
                 }
             }
-            if (!posted) {
-                processNextInQueue()
-            }
         }
     }
 
-    private fun runTaskInBackground(task: DownloadTask, displayTitle: String) {
+    private suspend fun runTaskInBackground(task: DownloadTask, displayTitle: String) {
         var exitCode = -1
         var output: String? = null
         var errorMessage: String? = null
@@ -449,11 +467,7 @@ class SongDownloader(context: Context) {
         var downloadedAudio: File? = null
 
         try {
-            try {
-                initDoneLatch.await()
-            } catch (_: InterruptedException) {
-                Thread.currentThread().interrupt()
-            }
+            initDeferred.await()
 
             if (!isInitialized) {
                 synchronized(ytdlpLock) {
@@ -567,7 +581,7 @@ class SongDownloader(context: Context) {
                 ?.take(160)
                 ?: fullErrMsg
 
-            val posted = mainHandler.post {
+            withContext(NonCancellable + mainDispatcher) {
                 try {
                     when {
                         finalExitCode == 0 -> {
@@ -615,9 +629,6 @@ class SongDownloader(context: Context) {
                 } finally {
                     processNextInQueue()
                 }
-            }
-            if (!posted) {
-                processNextInQueue()
             }
         }
     }

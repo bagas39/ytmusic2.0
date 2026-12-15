@@ -3,10 +3,9 @@ package com.bagas39.ytmusic2.ui.view
 import android.app.Activity
 import android.view.View
 import android.view.ViewGroup
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import com.bagas39.ytmusic2.R
@@ -21,18 +20,27 @@ import com.bagas39.ytmusic2.stats.SmartAutoDownloadMode
 import com.bagas39.ytmusic2.stats.StatsTimeWindow
 import com.bagas39.ytmusic2.ui.theme.YtmTheme
 import com.bagas39.ytmusic2.ui.theme.isAndroidTvDevice
+import kotlinx.coroutines.flow.StateFlow
 
-class PlayerViewController(private val rootView: View) {
+class PlayerViewController(
+    private val rootView: View,
+    private val viewModel: PlayerUiViewModel = PlayerUiViewModel()
+) {
 
-    constructor(activity: Activity) : this(activity.findViewById<View>(android.R.id.content))
+    constructor(
+        activity: Activity,
+        viewModel: PlayerUiViewModel = PlayerUiViewModel()
+    ) : this(activity.findViewById<View>(android.R.id.content), viewModel)
 
     private val composeControlDock: ComposeView = rootView.findViewById(R.id.composeControlDock)
     private val mainContentContainer: ViewGroup? = rootView.findViewById(R.id.mainContentContainer)
     private val composeAmbientOverlay: ComposeView? = rootView.findViewById(R.id.composeAmbientOverlay)
 
-    private val stateStore = PlayerUiStateStore()
-    internal var uiState by mutableStateOf(stateStore.state)
-        private set
+    val uiStateFlow: StateFlow<PlayerUiState>
+        get() = viewModel.uiState
+
+    internal val uiState: PlayerUiState
+        get() = viewModel.currentState
 
     var onPreviousClicked: (() -> Unit)? = null
     var onPlayPauseClicked: (() -> Unit)? = null
@@ -92,23 +100,23 @@ class PlayerViewController(private val rootView: View) {
 
     init {
         setupComposeContent()
+        if (viewModel.currentState.isAmbientModeVisible) {
+            applyAmbientHostVisibility(true)
+        }
     }
 
-    private inline fun updateState(block: PlayerUiStateStore.() -> Unit) {
-        val wasAmbient = uiState.isAmbientModeVisible
-        stateStore.block()
-        val next = stateStore.state
-        uiState = next
+    private fun updateState(block: PlayerUiStateStore.() -> Unit) {
+        val wasAmbient = viewModel.currentState.isAmbientModeVisible
+        val next = viewModel.updateState(block)
         if (wasAmbient != next.isAmbientModeVisible) {
             applyAmbientHostVisibility(next.isAmbientModeVisible)
         }
     }
 
-    private inline fun <T> updateStateAndReturn(block: PlayerUiStateStore.() -> T): T {
-        val wasAmbient = uiState.isAmbientModeVisible
-        val result = stateStore.block()
-        val next = stateStore.state
-        uiState = next
+    private fun <T> updateStateAndReturn(block: PlayerUiStateStore.() -> T): T {
+        val wasAmbient = viewModel.currentState.isAmbientModeVisible
+        val result = viewModel.updateStateAndReturn(block)
+        val next = viewModel.currentState
         if (wasAmbient != next.isAmbientModeVisible) {
             applyAmbientHostVisibility(next.isAmbientModeVisible)
         }
@@ -121,7 +129,7 @@ class PlayerViewController(private val rootView: View) {
         )
         composeControlDock.setContent {
             YtmTheme {
-                val state = uiState
+                val state by viewModel.uiState.collectAsState()
                 val dockActions = remember {
                     ControlDockActions(
                         onSetDockExpanded = { expanded -> updateDockExpanded(expanded) },
@@ -240,7 +248,7 @@ class PlayerViewController(private val rootView: View) {
             )
             setContent {
                 YtmTheme {
-                    val state = uiState
+                    val state by viewModel.uiState.collectAsState()
                     OledAmbientModeOverlay(
                         visible = state.isAmbientModeVisible,
                         trackTitle = state.lyricsTrackTitle,

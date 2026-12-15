@@ -1,14 +1,26 @@
 package com.bagas39.ytmusic2.player
 
 import android.media.MediaPlayer
-import android.os.Handler
-import android.os.Looper
 import android.util.Log
 import com.bagas39.ytmusic2.BuildConfig
 import com.bagas39.ytmusic2.util.FileUtils
 import java.io.File
+import kotlin.coroutines.cancellation.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
-class OfflinePlayerManager {
+class OfflinePlayerManager(
+    private val mainDispatcher: CoroutineDispatcher = Dispatchers.Main.immediate,
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO
+) {
 
     var onTrackPrepared: ((file: File, index: Int, total: Int, durationMs: Int) -> Unit)? = null
     var onMediaPlayerPrepared: ((mediaPlayer: MediaPlayer) -> Unit)? = null
@@ -39,8 +51,9 @@ class OfflinePlayerManager {
     val playlistSize: Int
         get() = playlist.size
 
-    private val seekHandler = Handler(Looper.getMainLooper())
-    private var seekRunnable: Runnable? = null
+    private val scope = CoroutineScope(SupervisorJob() + mainDispatcher)
+    private var seekJob: Job? = null
+    private var playSongJob: Job? = null
 
     val isOfflineActive: Boolean
         get() = mediaPlayer != null && currentIndex >= 0
@@ -148,17 +161,26 @@ class OfflinePlayerManager {
     }
 
     fun playSong(file: File) {
-        val files = FileUtils.getOfflineAudioFiles()
-        val targetIndex = files.indexOfFirst { it.absolutePath == file.absolutePath }
-        if (targetIndex >= 0) {
-            playSongAtIndex(targetIndex, files)
-        } else {
-            val updated = listOf(file) + files
-            playSongAtIndex(0, updated)
+        playSongJob?.cancel()
+        playSongJob = scope.launch {
+            val files = withContext(ioDispatcher) { FileUtils.getOfflineAudioFiles() }
+            val targetIndex = files.indexOfFirst { it.absolutePath == file.absolutePath }
+            if (targetIndex >= 0) {
+                playSongAtIndexInternal(targetIndex, files)
+            } else {
+                val updated = listOf(file) + files
+                playSongAtIndexInternal(0, updated)
+            }
         }
     }
 
     fun playSongAtIndex(index: Int, newPlaylist: List<File>? = null) {
+        playSongJob?.cancel()
+        playSongJob = null
+        playSongAtIndexInternal(index, newPlaylist)
+    }
+
+    private fun playSongAtIndexInternal(index: Int, newPlaylist: List<File>? = null) {
         if (newPlaylist != null) {
             if (newPlaylist.isEmpty() || (!isShuffle && index !in newPlaylist.indices)) return
             originalPlaylist = newPlaylist
@@ -388,6 +410,8 @@ class OfflinePlayerManager {
     }
 
     fun stop() {
+        playSongJob?.cancel()
+        playSongJob = null
         stopSeekUpdater()
         isUserTrackingSeekBar = false
         isPrepared = false
@@ -401,6 +425,7 @@ class OfflinePlayerManager {
 
     fun release() {
         stop()
+        scope.cancel()
     }
 
     private fun releasePlayerInstance(mp: MediaPlayer?) {
@@ -418,33 +443,35 @@ class OfflinePlayerManager {
 
     private fun startSeekUpdater() {
         stopSeekUpdater()
-        seekRunnable = object : Runnable {
-            override fun run() {
+        seekJob = scope.launch {
+            while (isActive) {
                 val mp = mediaPlayer
-                if (mp != null && isOfflineActive && isPrepared) {
-                    try {
-                        if (mp.isPlaying && !isUserTrackingSeekBar) {
-                            val pos = mp.currentPosition
-                            val dur = mp.duration
-                            if (BuildConfig.DEBUG) {
-                                val now = System.currentTimeMillis()
-                                if (now - lastProgressLogMs >= 1000L) {
-                                    lastProgressLogMs = now
-                                    Log.d("YTM-PROGRESS", "Offline position: $pos ms / $dur ms")
-                                }
-                            }
-                            onProgressTick?.invoke(pos, dur)
-                        }
-                    } catch (_: Exception) {}
-                    seekHandler.postDelayed(this, 250)
+                if (mp == null || !isOfflineActive || !isPrepared) {
+                    break
                 }
+                try {
+                    if (mp.isPlaying && !isUserTrackingSeekBar) {
+                        val pos = mp.currentPosition
+                        val dur = mp.duration
+                        if (BuildConfig.DEBUG) {
+                            val now = System.currentTimeMillis()
+                            if (now - lastProgressLogMs >= 1000L) {
+                                lastProgressLogMs = now
+                                Log.d("YTM-PROGRESS", "Offline position: $pos ms / $dur ms")
+                            }
+                        }
+                        onProgressTick?.invoke(pos, dur)
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {}
+                delay(250L)
             }
         }
-        seekHandler.post(seekRunnable!!)
     }
 
     private fun stopSeekUpdater() {
-        seekRunnable?.let { seekHandler.removeCallbacks(it) }
-        seekRunnable = null
+        seekJob?.cancel()
+        seekJob = null
     }
 }

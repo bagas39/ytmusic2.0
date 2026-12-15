@@ -8,12 +8,12 @@ import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.media.MediaPlayer
 import android.os.Build
-import android.os.CountDownTimer
 import android.os.PowerManager
 import android.os.SystemClock
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.ViewModelProvider
 import com.bagas39.ytmusic2.KeepAliveWebView
 import com.bagas39.ytmusic2.MusicBackgroundService
 import com.bagas39.ytmusic2.R
@@ -44,6 +44,7 @@ import com.bagas39.ytmusic2.stats.ListeningStatsManager
 import com.bagas39.ytmusic2.stats.StatsTimeWindow
 import com.bagas39.ytmusic2.webview.StreamMediaOptimizer
 import com.bagas39.ytmusic2.ui.dialog.AppDialogManager
+import com.bagas39.ytmusic2.ui.view.PlayerUiViewModel
 import com.bagas39.ytmusic2.ui.view.PlayerViewController
 import com.bagas39.ytmusic2.util.FileUtils
 import com.bagas39.ytmusic2.util.FormatUtils
@@ -51,6 +52,16 @@ import com.bagas39.ytmusic2.util.PermissionHelper
 import com.bagas39.ytmusic2.webview.YtmWebManager
 import java.io.File
 import java.lang.ref.WeakReference
+import kotlin.coroutines.cancellation.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class AppCoordinator(private val activity: AppCompatActivity) {
 
@@ -67,7 +78,8 @@ class AppCoordinator(private val activity: AppCompatActivity) {
     private lateinit var syncedLyricsSession: SyncedLyricsSession
     private lateinit var offlineLibraryWorkflow: OfflineLibraryWorkflow
 
-    private var sleepTimer: CountDownTimer? = null
+    private val coordinatorScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var sleepTimerJob: Job? = null
     private var sleepTimerRemainingMs: Long = 0L
     private var selectedWrappedWindow: StatsTimeWindow = StatsTimeWindow.LAST_7_DAYS
     @Volatile private var isActivityVisible: Boolean = false
@@ -83,23 +95,29 @@ class AppCoordinator(private val activity: AppCompatActivity) {
     private var audioFocusRequest: Any? = null
     private var activeOfflineMediaPlayerRef: WeakReference<MediaPlayer>? = null
 
+    private fun launchOnMainIfActive(block: () -> Unit) {
+        coordinatorScope.launch {
+            if (isCoordinatorDestroyed || activity.isDestroyed) return@launch
+            block()
+        }
+    }
+
     private val audioFocusChangeListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
-        activity.runOnUiThread {
-            if (isCoordinatorDestroyed || activity.isDestroyed || !::playbackSession.isInitialized) return@runOnUiThread
+        launchOnMainIfActive {
+            if (!::playbackSession.isInitialized) return@launchOnMainIfActive
             val mapped = when (focusChange) {
                 AudioManager.AUDIOFOCUS_LOSS -> AudioFocusChange.LOSS
                 AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> AudioFocusChange.LOSS_TRANSIENT
                 AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> AudioFocusChange.LOSS_TRANSIENT_CAN_DUCK
                 AudioManager.AUDIOFOCUS_GAIN -> AudioFocusChange.GAIN
-                else -> return@runOnUiThread
+                else -> return@launchOnMainIfActive
             }
             playbackSession.onAudioFocusChanged(mapped)
         }
     }
 
     private val serviceControlCallback: (String) -> Unit = { action ->
-        activity.runOnUiThread {
-            if (isCoordinatorDestroyed || activity.isDestroyed) return@runOnUiThread
+        launchOnMainIfActive {
             when (action) {
                 MusicBackgroundService.ACTION_PREV -> handlePrevious()
                 MusicBackgroundService.ACTION_PLAY -> handlePlay()
@@ -111,8 +129,7 @@ class AppCoordinator(private val activity: AppCompatActivity) {
     }
 
     private val serviceSeekCallback: (Long) -> Unit = { positionMs ->
-        activity.runOnUiThread {
-            if (isCoordinatorDestroyed || activity.isDestroyed) return@runOnUiThread
+        launchOnMainIfActive {
             handleSeekTo(positionMs)
         }
     }
@@ -134,13 +151,13 @@ class AppCoordinator(private val activity: AppCompatActivity) {
             PermissionHelper.checkAndRequestNotificationPermission(activity)
         }
 
-        viewController = PlayerViewController(activity)
+        val playerUiViewModel = ViewModelProvider(activity)[PlayerUiViewModel::class.java]
+        viewController = PlayerViewController(activity, playerUiViewModel)
         dialogManager = AppDialogManager(activity)
 
         listeningStats = ListeningStatsManager(activity).apply {
             onAutoDownloadSuggested = { candidate, mode ->
-                activity.runOnUiThread {
-                    if (isCoordinatorDestroyed || activity.isDestroyed) return@runOnUiThread
+                launchOnMainIfActive {
                     if (::offlineLibraryWorkflow.isInitialized) {
                         offlineLibraryWorkflow.handleSmartAutoDownloadCandidate(candidate, mode)
                     }
@@ -164,11 +181,13 @@ class AppCoordinator(private val activity: AppCompatActivity) {
         offlineLibraryWorkflow.refreshAllFilesAccessOption()
         webManager.setDataSaverEnabled(savedDataSaver)
 
-        kotlin.concurrent.thread(name = "ytm-cover-cleanup") {
+        coordinatorScope.launch(Dispatchers.IO) {
             try {
                 if (PermissionHelper.hasStoragePermission(activity)) {
                     FileUtils.moveStrayThumbnailsToCoversDir()
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (_: Exception) {}
         }
 
@@ -378,8 +397,7 @@ class AppCoordinator(private val activity: AppCompatActivity) {
         val webView = activity.findViewById<KeepAliveWebView>(R.id.webViewYoutubeMusic)
         audioFxManager = AudioFxManager(activity, webView).apply {
             onStateChanged = { fxState ->
-                activity.runOnUiThread {
-                    if (isCoordinatorDestroyed || activity.isDestroyed) return@runOnUiThread
+                launchOnMainIfActive {
                     viewController.updateAudioFxState(fxState)
                     playbackSession.onPlaybackSpeedChanged(fxState.effectiveSpeed)
                 }
@@ -396,8 +414,7 @@ class AppCoordinator(private val activity: AppCompatActivity) {
         adSkipObserver = com.bagas39.ytmusic2.webview.AdSkipObserver(webView).apply {
             onAdsSkipped = { count, durationSeconds ->
                 val snapshot = listeningStats.recordAdsSkipped(count, durationSeconds)
-                activity.runOnUiThread {
-                    if (isCoordinatorDestroyed || activity.isDestroyed) return@runOnUiThread
+                launchOnMainIfActive {
                     viewController.showAdSkippedPopup(
                         count,
                         durationSeconds,
@@ -415,8 +432,7 @@ class AppCoordinator(private val activity: AppCompatActivity) {
             isCallAudioActiveProvider = { playbackSession.isCallOrOfflineBlocking() }
             isExternalAudioBlockingProvider = { playbackSession.isExternalAudioBlocking() }
             onOpenOfflineRequested = {
-                activity.runOnUiThread {
-                    if (isCoordinatorDestroyed || activity.isDestroyed) return@runOnUiThread
+                launchOnMainIfActive {
                     showOfflineFiles()
                 }
             }
@@ -426,16 +442,14 @@ class AppCoordinator(private val activity: AppCompatActivity) {
                 audioFxManager.injectWebAudioFx()
             }
             onTitleDetected = { title ->
-                activity.runOnUiThread {
-                    if (isCoordinatorDestroyed || activity.isDestroyed) return@runOnUiThread
+                launchOnMainIfActive {
                     if (playbackSession.onOnlineTitleDetected(title)) {
                         syncedLyricsSession.onOnlineTitleDetected()
                     }
                 }
             }
             onSongStateChanged = { metadata ->
-                activity.runOnUiThread {
-                    if (isCoordinatorDestroyed || activity.isDestroyed) return@runOnUiThread
+                launchOnMainIfActive {
                     val outcome = playbackSession.onOnlineStateChanged(
                         OnlineTrackSnapshot(
                             title = metadata.title,
@@ -446,7 +460,7 @@ class AppCoordinator(private val activity: AppCompatActivity) {
                             durationMs = metadata.durationMs
                         )
                     )
-                    if (!outcome.activeOnline) return@runOnUiThread
+                    if (!outcome.activeOnline) return@launchOnMainIfActive
 
                     listeningStats.onOnlineTrackStateChanged(
                         title = metadata.title,
@@ -464,8 +478,7 @@ class AppCoordinator(private val activity: AppCompatActivity) {
                 }
             }
             onPlaybackProgressChanged = { posMs, durMs ->
-                activity.runOnUiThread {
-                    if (isCoordinatorDestroyed || activity.isDestroyed) return@runOnUiThread
+                launchOnMainIfActive {
                     if (playbackSession.onOnlineProgressChanged(posMs, durMs)) {
                         listeningStats.onOnlinePlaybackProgress(posMs, durMs)
                         syncedLyricsSession.onOnlineProgressChanged(posMs, durMs)
@@ -580,14 +593,18 @@ class AppCoordinator(private val activity: AppCompatActivity) {
                     artist: String,
                     onResult: (alreadyDownloaded: Boolean) -> Unit
                 ) {
-                    kotlin.concurrent.thread(name = "ytm-smart-dl-check") {
+                    coordinatorScope.launch(Dispatchers.IO) {
                         val alreadyDownloaded = try {
                             downloader.findDuplicateFile(title, artist) != null
+                        } catch (e: CancellationException) {
+                            throw e
                         } catch (_: Exception) {
                             false
                         }
-                        activity.runOnUiThread {
-                            onResult(alreadyDownloaded)
+                        withContext(Dispatchers.Main.immediate) {
+                            if (!isCoordinatorDestroyed && !activity.isDestroyed) {
+                                onResult(alreadyDownloaded)
+                            }
                         }
                     }
                 }
@@ -642,9 +659,11 @@ class AppCoordinator(private val activity: AppCompatActivity) {
                 override fun deleteLocalLyrics(file: File): Boolean = LyricsRepository.deleteLocalLyrics(file)
 
                 override fun cleanupStrayThumbnailsAsync() {
-                    kotlin.concurrent.thread(name = "ytm-cover-cleanup-post-perm") {
+                    coordinatorScope.launch(Dispatchers.IO) {
                         try {
                             FileUtils.moveStrayThumbnailsToCoversDir()
+                        } catch (e: CancellationException) {
+                            throw e
                         } catch (_: Exception) {}
                     }
                 }
@@ -799,7 +818,10 @@ class AppCoordinator(private val activity: AppCompatActivity) {
                     onNeverForTrack = onNeverForTrack,
                     onDismissed = onDismissed
                 )
-            }
+            },
+            scope = coordinatorScope,
+            ioDispatcher = Dispatchers.IO,
+            mainDispatcher = Dispatchers.Main.immediate
         )
     }
 
@@ -1015,7 +1037,7 @@ class AppCoordinator(private val activity: AppCompatActivity) {
     }
 
     private fun showSleepTimerOptions() {
-        val isActive = sleepTimer != null && sleepTimerRemainingMs > 0L
+        val isActive = sleepTimerJob?.isActive == true && sleepTimerRemainingMs > 0L
         val remainingText = if (isActive) {
             FormatUtils.formatDuration(sleepTimerRemainingMs.toInt())
         } else {
@@ -1035,42 +1057,46 @@ class AppCoordinator(private val activity: AppCompatActivity) {
     }
 
     private fun startSleepTimer(minutes: Int) {
-        sleepTimer?.cancel()
+        sleepTimerJob?.cancel()
         val durationMs = minutes * 60 * 1000L
+        val endRealtimeMs = SystemClock.elapsedRealtime() + durationMs
         sleepTimerRemainingMs = durationMs
         if (isActivityVisible && ::viewController.isInitialized) {
             viewController.updateSleepTimerButton(durationMs)
         }
 
-        sleepTimer = object : CountDownTimer(durationMs, 1000L) {
-            override fun onTick(millisUntilFinished: Long) {
-                sleepTimerRemainingMs = millisUntilFinished
+        sleepTimerJob = coordinatorScope.launch {
+            while (isActive) {
+                val remaining = (endRealtimeMs - SystemClock.elapsedRealtime()).coerceAtLeast(0L)
+                sleepTimerRemainingMs = remaining
                 if (isActivityVisible && ::viewController.isInitialized) {
-                    viewController.updateSleepTimerButton(millisUntilFinished)
+                    viewController.updateSleepTimerButton(remaining)
                 }
+                if (remaining <= 0L) {
+                    break
+                }
+                delay(minOf(1000L, remaining))
             }
 
-            override fun onFinish() {
-                sleepTimer = null
-                sleepTimerRemainingMs = 0L
-                if (isActivityVisible && ::viewController.isInitialized) {
-                    viewController.updateSleepTimerButton(0L)
-                }
-                if (::playbackSession.isInitialized) {
-                    playbackSession.onSleepTimerExpired()
-                }
-                if (!activity.isFinishing && !activity.isDestroyed && !isCoordinatorDestroyed) {
-                    Toast.makeText(activity, "Sleep Timer selesai, musik dihentikan", Toast.LENGTH_LONG).show()
-                }
+            sleepTimerJob = null
+            sleepTimerRemainingMs = 0L
+            if (isActivityVisible && ::viewController.isInitialized) {
+                viewController.updateSleepTimerButton(0L)
             }
-        }.start()
+            if (::playbackSession.isInitialized) {
+                playbackSession.onSleepTimerExpired()
+            }
+            if (!activity.isFinishing && !activity.isDestroyed && !isCoordinatorDestroyed) {
+                Toast.makeText(activity, "Sleep Timer selesai, musik dihentikan", Toast.LENGTH_LONG).show()
+            }
+        }
 
         Toast.makeText(activity, "Sleep Timer diatur: $minutes menit", Toast.LENGTH_SHORT).show()
     }
 
     private fun cancelSleepTimer() {
-        sleepTimer?.cancel()
-        sleepTimer = null
+        sleepTimerJob?.cancel()
+        sleepTimerJob = null
         sleepTimerRemainingMs = 0L
         if (isActivityVisible && ::viewController.isInitialized) {
             viewController.updateSleepTimerButton(0L)
@@ -1216,6 +1242,8 @@ class AppCoordinator(private val activity: AppCompatActivity) {
     fun onDestroy() {
         isCoordinatorDestroyed = true
         isActivityVisible = false
+        cancelSleepTimer()
+        coordinatorScope.cancel()
         if (::playbackSession.isInitialized) {
             playbackSession.destroy()
         }
@@ -1228,7 +1256,6 @@ class AppCoordinator(private val activity: AppCompatActivity) {
         if (::listeningStats.isInitialized) {
             listeningStats.shutdown(flushSync = true)
         }
-        cancelSleepTimer()
         if (MusicBackgroundService.controlCallback === serviceControlCallback) {
             MusicBackgroundService.controlCallback = null
         }
