@@ -48,6 +48,11 @@
 | License | GNU General Public License v3.0 (`GPL-3.0-only`) |
 
 ---
+<img width="719" height="1600" alt="01-player-dock" src="https://github.com/user-attachments/assets/43f31896-e5ec-453e-b1b0-323195ae4b05" />
+<img width="719" height="1600" alt="02-synced-lyrics" src="https://github.com/user-attachments/assets/977d4a1c-e10a-412a-b411-2508731e8763" />
+<img width="719" height="1600" alt="03-oled-ambient" src="https://github.com/user-attachments/assets/59732772-be6a-40bf-bb2d-675d6fca4146" />
+<img width="1600" height="719" alt="04-oled-ambient-landscape" src="https://github.com/user-attachments/assets/542eac31-98a5-4046-8305-b458e44cecb9" />
+<img width="719" height="1600" alt="05-audio-fx" src="https://github.com/user-attachments/assets/4485c2e9-0d86-4131-b8be-33f12dfb74f8" />
 
 ## Key Features
 
