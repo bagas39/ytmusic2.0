@@ -18,6 +18,7 @@
 
 <p>
   <a href="#what-is-ytmusic-20">Overview</a> ·
+  <a href="#screenshots">Screenshots</a> ·
   <a href="#key-features">Features</a> ·
   <a href="#how-does-ytmusic-20-compare-to-official-youtube-music">Comparison</a> ·
   <a href="#how-to-install-ytmusic-20-on-android">Install</a> ·
@@ -48,11 +49,44 @@
 | License | GNU General Public License v3.0 (`GPL-3.0-only`) |
 
 ---
-<img width="719" height="1600" alt="01-player-dock" src="https://github.com/user-attachments/assets/43f31896-e5ec-453e-b1b0-323195ae4b05" />
-<img width="719" height="1600" alt="02-synced-lyrics" src="https://github.com/user-attachments/assets/977d4a1c-e10a-412a-b411-2508731e8763" />
-<img width="719" height="1600" alt="03-oled-ambient" src="https://github.com/user-attachments/assets/59732772-be6a-40bf-bb2d-675d6fca4146" />
-<img width="1600" height="719" alt="04-oled-ambient-landscape" src="https://github.com/user-attachments/assets/542eac31-98a5-4046-8305-b458e44cecb9" />
-<img width="719" height="1600" alt="05-audio-fx" src="https://github.com/user-attachments/assets/4485c2e9-0d86-4131-b8be-33f12dfb74f8" />
+
+## Screenshots
+
+<table>
+  <tr>
+    <td width="50%" align="center" valign="top">
+      <img src="https://github.com/user-attachments/assets/43f31896-e5ec-453e-b1b0-323195ae4b05" alt="YTMusic 2.0 main player with Compose Control Dock and YTM Shield ad-skip counter" width="260"><br>
+      <strong>Main Player &amp; Control Dock</strong><br>
+      <sub>YouTube Music WebView player with bottom Control Dock (Download, Lyrics, Offline, Menu) and live YTM Shield ad-skip counter.</sub>
+    </td>
+    <td width="50%" align="center" valign="top">
+      <img src="https://github.com/user-attachments/assets/977d4a1c-e10a-412a-b411-2508731e8763" alt="YTMusic 2.0 real-time synced karaoke lyrics bottom sheet with tap-to-seek" width="260"><br>
+      <strong>Synced Karaoke Lyrics</strong><br>
+      <sub>Time-synced .lrc lyrics with active line highlight, tap-to-seek timestamps, manual search, and icon-only transport controls.</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center" valign="top">
+      <img src="https://github.com/user-attachments/assets/59732772-be6a-40bf-bb2d-675d6fca4146" alt="YTMusic 2.0 portrait OLED Ambient Mode with spinning vinyl cover and active lyric spotlight" width="260"><br>
+      <strong>OLED Ambient Mode (Portrait)</strong><br>
+      <sub>Pure #000000 AMOLED overlay with spinning vinyl artwork, visualizer bars, digital clock, active lyric spotlight, and large controls.</sub>
+    </td>
+    <td width="50%" align="center" valign="top">
+      <img src="https://github.com/user-attachments/assets/4485c2e9-0d86-4131-b8be-33f12dfb74f8" alt="YTMusic 2.0 Audio FX Studio with 5-band Equalizer, Bass Boost, Volume Normalizer, and speed presets" width="260"><br>
+      <strong>Audio FX Studio</strong><br>
+      <sub>5-band Equalizer (60 Hz to 14 kHz), Bass Boost, Volume Normalizer, and Normal, Nightcore, or Slowed speed presets.</sub>
+    </td>
+  </tr>
+  <tr>
+    <td colspan="2" align="center" valign="top">
+      <img src="https://github.com/user-attachments/assets/542eac31-98a5-4046-8305-b458e44cecb9" alt="YTMusic 2.0 landscape two-column OLED Ambient and Car Mode" width="580"><br>
+      <strong>OLED Ambient &amp; Car Mode (Landscape)</strong><br>
+      <sub>Two-column #000000 landscape layout pairing the spinning vinyl and clock on the left with active lyrics and large controls on the right.</sub>
+    </td>
+  </tr>
+</table>
+
+---
 
 ## Key Features
 
