@@ -18,8 +18,8 @@ A clear and concise description of what the bug is.
 What you expected to happen instead.
 
 ### Device Information
-- **App Version**: (e.g., v1.1.1)
-- **Device Model**: (e.g., Infinix Note 30 / Samsung S23)
+- **App Version**: (e.g., v1.3.4)
+- **Device Model**: (e.g., Samsung S23 / Infinix Note 30 / Android TV)
 - **Android Version**: (e.g., Android 14)
 
 ### Additional Context / Logs (Optional)
