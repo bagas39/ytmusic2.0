@@ -167,29 +167,60 @@ YTMusic 2.0 unlocks background playback, local MP3 downloading, synced `.lrc` ly
 
 ## Architecture and How It Works
 
-YTMusic 2.0 routes WebView, native offline playback, extraction tools, lyrics resolution, DSP audio effects, and local stats through `AppCoordinator` while keeping UI views decoupled via Compose state and lambda callbacks.
+YTMusic 2.0 routes WebView and offline playback, extraction workflows, lyrics sessions, DSP audio effects, and local stats through `AppCoordinator` over focused domain modules (`PlaybackSession`, `SyncedLyricsSession`, `OfflineLibraryWorkflow`) and isolated WebView script modules, while `PlayerUiStateStore` feeds immutable state to Compose views via `PlayerViewController` and shared `ui/components/`.
 
 ```mermaid
-flowchart LR
-    Main["MainActivity & MusicBackgroundService"] --> Coord["AppCoordinator"]
-    Web["YtmWebManager & KeepAliveWebView"] --> Coord
-    Opt["StreamMediaOptimizer & AdSkipObserver"] --> Coord
-    Off["OfflinePlayerManager"] --> Coord
-    Dl["SongDownloader (yt-dlp & FFmpeg)"] --> Coord
-    Lyr["LyricsRepository & LrcParser"] --> Coord
-    Fx["AudioFxManager"] --> Coord
-    Stat["ListeningStatsManager & Store"] --> Coord
-    Coord --> UI["PlayerViewController (Dock, Sheets, OledAmbientModeOverlay)"]
+flowchart TB
+    subgraph Host["Activity & Background Service"]
+        Main["MainActivity"]
+        Svc["MusicBackgroundService"]
+    end
+
+    Coord["AppCoordinator"]
+    Main --> Coord
+    Svc --> Coord
+
+    subgraph Domain["Domain Sessions & Engines"]
+        Play["PlaybackSession"]
+        Web["YtmWebManager & 6 JS/CSS Modules"]
+        Off["OfflinePlayerManager"]
+        Lyr["SyncedLyricsSession & LyricsRepository"]
+        Dl["OfflineLibraryWorkflow & SongDownloader"]
+        Media["StreamMediaOptimizer & AdSkipObserver"]
+        FxStat["AudioFxManager & ListeningStatsManager"]
+    end
+
+    Coord --> Play
+    Play --> Web
+    Play --> Off
+    Coord --> Lyr
+    Coord --> Dl
+    Coord --> Media
+    Coord --> FxStat
+
+    subgraph UI["Compose UI & Dialogs"]
+        Store["PlayerUiStateStore (PlayerUiState)"]
+        Ctrl["PlayerViewController"]
+        Views["ControlDockView, 5 Sheets & OledAmbientModeOverlay"]
+        Comp["ui/components (YtmSheetScaffold, YtmSeekSlider, TvFocus)"]
+        Dlg["AppDialogManager"]
+    end
+
+    Coord --> Store
+    Store --> Ctrl
+    Ctrl --> Views
+    Views --> Comp
+    Coord --> Dlg
 ```
 
 ### Core Engineering Mechanisms
 
 1. **Visibility suppression and foreground anchoring**: `KeepAliveWebView` overrides `onWindowVisibilityChanged` and reports `View.VISIBLE` to Chromium even while locked. `MainActivity` omits `webView.onPause()` and `webView.pauseTimers()` during background transitions, while `MusicBackgroundService` holds a foreground media notification and `PARTIAL_WAKE_LOCK` with `stopWithTask="false"`.
-2. **ES5 payload sanitization and offline isolation**: `YtmWebManager` wraps `window.fetch` in ES5-compatible `Promise` chains for Android 7.0 stock WebView compatibility, removing `adPlacements`, `playerAds`, and `adSlots` from `/youtubei/v1/player` responses. Main-frame network errors (`ERROR_HOST_LOOKUP`, `ERROR_CONNECT`, `ERROR_TIMEOUT`, `ERROR_IO`) load an isolated local error card (`baseUrl = null`) offering retry and instant offline playback.
+2. **ES5 payload sanitization and offline isolation**: `YtmWebManager` delegates its ES5/Chromium 51 hooks and offline fallback card to dedicated script modules (`YtmAdInterceptionScript`, `YtmOfflineErrorPage`, and sibling modules under `webview/`), stripping `adPlacements`, `playerAds`, and `adSlots` from `/youtubei/v1/player` responses and isolating main-frame network errors (`ERROR_HOST_LOOKUP`, `ERROR_CONNECT`, `ERROR_TIMEOUT`, `ERROR_IO`) with a local retry and offline playback page (`baseUrl = null`).
 3. **Host-window AMOLED overlay**: Selecting **Ambient & Car Mode** renders `OledAmbientModeOverlay` in an edge-to-edge `ComposeView` layer directly inside `MainActivity` rather than a floating dialog, trapping D-Pad focus cleanly while keeping `KeepAliveWebView` audio uninterrupted across portrait and landscape rotations.
 
 <details>
-<summary>Browse full Kotlin source tree (38 files)</summary>
+<summary>Browse full Kotlin source tree (52 files)</summary>
 
 ```text
 app/src/main/java/com/bagas39/ytmusic2/
@@ -198,11 +229,11 @@ app/src/main/java/com/bagas39/ytmusic2/
 ├── MusicBackgroundService.kt            # Foreground service, CPU wake lock, MediaSessionCompat, noisy-audio pause
 │
 ├── coordinator/
-│   └── AppCoordinator.kt                # Orchestrator wiring WebView, OfflinePlayer, Downloader, Lyrics, FX, Stats, Ambient
+│   └── AppCoordinator.kt                # Lifecycle and domain orchestrator connecting Host, Domain, and UI layers
 │
 ├── ambient/
-│   ├── AmbientModeModels.kt             # Burn-in 45s 9-point pixel shift calculator and ambient lyric resolver
-│   └── AmbientArtworkLoader.kt          # Async cover image loader (HTTPS + local Covers/ID3) with LruCache
+│   ├── AmbientArtworkLoader.kt          # Async cover image loader (HTTPS + local Covers/ID3) with LruCache
+│   └── AmbientModeModels.kt             # Burn-in 45s 9-point pixel shift calculator and ambient lyric resolver
 │
 ├── audiofx/
 │   ├── AudioFxManager.kt                # Equalizer, BassBoost, Normalizer, Nightcore/Slowed controller
@@ -210,17 +241,20 @@ app/src/main/java/com/bagas39/ytmusic2/
 │
 ├── downloader/
 │   ├── DownloadTask.kt                  # FIFO download queue item model
+│   ├── OfflineLibraryWorkflow.kt        # Unified download capture, Smart Auto-Download, and offline file actions
 │   └── SongDownloader.kt                # yt-dlp and FFmpeg MP3/cover/.lrc extraction pipeline
 │
 ├── lyrics/
 │   ├── LrcParser.kt                     # Synchronized [mm:ss.xx] parser and active line index finder
 │   ├── LyricLine.kt                     # Lyric line and query result data classes
 │   ├── LyricsMatcher.kt                 # Duration-aware track title and artist similarity matcher
-│   └── LyricsRepository.kt              # Multi-provider lyrics client (LRCLIB, NetEase, KuGou, Lyrics.ovh) + .lrc cache
+│   ├── LyricsRepository.kt              # Multi-provider lyrics client (LRCLIB, NetEase, KuGou, Lyrics.ovh) + .lrc cache
+│   └── SyncedLyricsSession.kt           # Playback-aware lyrics state machine and offline recovery coordinator
 │
 ├── player/
 │   ├── AudioQuality.kt                  # Quality tiers (Auto, Low ~50-70, Normal ~128, High ~160 kbps)
 │   ├── OfflinePlayerManager.kt          # Local MediaPlayer engine with shuffle, repeat, and progress ticks
+│   ├── PlaybackSession.kt               # Online/offline source arbitration, audio focus, and transport routing
 │   └── RepeatMode.kt                    # Repeat state enum (OFF, ALL, ONE)
 │
 ├── stats/
@@ -229,20 +263,26 @@ app/src/main/java/com/bagas39/ytmusic2/
 │   └── ListeningStatsStore.kt           # Thread-safe local JSON persistence for listening records
 │
 ├── ui/
+│   ├── components/
+│   │   ├── TvFocusComponents.kt         # Android TV focus tracking modifiers and high-contrast focus borders
+│   │   ├── YtmSeekSlider.kt             # Shared seek slider with TV D-Pad Left/Right stepping
+│   │   └── YtmSheetScaffold.kt          # Reusable modal bottom sheet scaffold with TV focus and Escape handling
 │   ├── dialog/
 │   │   └── AppDialogManager.kt          # Native dark dialogs (sleep timer, offline list, batch delete, prompts)
 │   ├── theme/
 │   │   ├── Color.kt                     # Obsidian Crimson WCAG AA palette tokens
-│   │   ├── Theme.kt                     # Material 3 dark theme wrapper
+│   │   ├── Theme.kt                     # Material 3 dark theme wrapper, isAndroidTvDevice(), LocalIsAndroidTv
 │   │   └── Type.kt                      # Typography tokens
 │   └── view/
-│       ├── PlayerViewController.kt      # Compose dock controller and in-Activity ambient overlay host
+│       ├── AudioFxStudioSheet.kt        # Audio FX Studio controls for EQ, Bass Boost, Normalizer, Speed/Pitch
+│       ├── ControlDockView.kt           # Stateless Jetpack Compose bottom control dock rendered from PlayerUiState
 │       ├── ControlMenuSheet.kt          # Unified control sheet (Ambient, Audio FX, Wrapped, Sleep Timer, Quality)
 │       ├── LyricsBottomSheet.kt         # Synced karaoke lyrics sheet with tap-to-seek and manual search
-│       ├── AudioFxStudioSheet.kt        # Audio FX Studio controls for EQ, Bass Boost, Normalizer, Speed/Pitch
+│       ├── OledAmbientModeScreen.kt     # Full-screen #000000 Ambient and Car Mode composable overlay
 │       ├── PersonalMusicWrappedSheet.kt # Local Wrapped dashboard and Smart Auto-Download mode toggles
-│       ├── YtmShieldStatsSheet.kt       # YTM Shield telemetry and Audio-Only 144p toggle sheet
-│       └── OledAmbientModeScreen.kt     # Full-screen #000000 Ambient and Car Mode composable overlay
+│       ├── PlayerUiStateStore.kt        # Single-source-of-truth UI and overlay stack state holder
+│       ├── PlayerViewController.kt      # Thin Compose dock and Ambient overlay host inside MainActivity
+│       └── YtmShieldStatsSheet.kt       # YTM Shield telemetry and Audio-Only 144p toggle sheet
 │
 ├── util/
 │   ├── FileUtils.kt                     # Public storage folders (Downloads, Lyrics, Covers) and companion cleanup
@@ -253,7 +293,13 @@ app/src/main/java/com/bagas39/ytmusic2/
     ├── AdSkipObserver.kt                # Ad placement auditor and time/count savings telemetry
     ├── SongMetadata.kt                  # Active track metadata model
     ├── StreamMediaOptimizer.kt          # 144p audio-only mode, visual bars, ES5 quality interceptor
-    └── YtmWebManager.kt                 # WebSettings, ES5 fetch/observer hooks, offline fallback, JS bridge
+    ├── YtmAdInterceptionScript.kt       # Isolated ES5 fetch/XHR ad payload sanitizer module
+    ├── YtmMediaControlScripts.kt        # Isolated ES5 playback progress, seek, and web transport bridges
+    ├── YtmOfflineErrorPage.kt           # Isolated dark offline error page HTML generator
+    ├── YtmPlaybackWatchdogScript.kt     # Isolated ES5 playback keepalive and stall recovery watchdog
+    ├── YtmPromoDismissalScript.kt       # Isolated ES5 WebView modal and upsell promo dismisser
+    ├── YtmWebManager.kt                 # WebSettings coordinator, WebViewClient routing, and JS bridge
+    └── YtmWebStyleScripts.kt            # Isolated Chromium 51 CSS layout and mini-player injection scripts
 ```
 
 </details>
