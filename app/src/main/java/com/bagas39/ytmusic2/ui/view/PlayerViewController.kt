@@ -72,6 +72,8 @@ class PlayerViewController(
     var onSmartAutoDownloadModeSelected: ((SmartAutoDownloadMode) -> Unit)? = null
     var onClearListeningHistoryClicked: (() -> Unit)? = null
     var onAmbientModeClicked: (() -> Unit)? = null
+    var onAmbientCarModeToggled: ((Boolean) -> Unit)? = null
+    var onAmbientMotionToggled: ((Boolean) -> Unit)? = null
     var onRequestAllFilesAccessClicked: (() -> Unit)? = null
 
     val isOfflinePlayerVisible: Boolean
@@ -259,6 +261,24 @@ class PlayerViewController(
                         currentPositionMs = state.lyricsPositionMs,
                         durationMs = state.lyricsDurationMs,
                         lyricsUiState = state.lyricsContent,
+                        isCarMode = state.ambientCarMode,
+                        isMotionEnabled = state.ambientMotionEnabled,
+                        onToggleCarMode = {
+                            val next = updateStateAndReturn {
+                                val toggled = !this.state.ambientCarMode
+                                setAmbientCarMode(toggled)
+                                toggled
+                            }
+                            onAmbientCarModeToggled?.invoke(next)
+                        },
+                        onToggleMotion = {
+                            val next = updateStateAndReturn {
+                                val toggled = !this.state.ambientMotionEnabled
+                                setAmbientMotionEnabled(toggled)
+                                toggled
+                            }
+                            onAmbientMotionToggled?.invoke(next)
+                        },
                         onDismiss = { hideAmbientMode() },
                         onPrevious = { onPreviousClicked?.invoke() },
                         onPlayPause = { onPlayPauseClicked?.invoke() },
@@ -333,6 +353,14 @@ class PlayerViewController(
 
     fun setAudioQuality(quality: AudioQuality) {
         updateState { setAudioQuality(quality) }
+    }
+
+    fun setAmbientCarMode(enabled: Boolean) {
+        updateState { setAmbientCarMode(enabled) }
+    }
+
+    fun setAmbientMotionEnabled(enabled: Boolean) {
+        updateState { setAmbientMotionEnabled(enabled) }
     }
 
     fun setShowAllFilesAccessOption(show: Boolean) {

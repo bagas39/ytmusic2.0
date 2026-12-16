@@ -49,6 +49,8 @@ data class PlayerUiState(
     val lyricsIsPlaying: Boolean = false,
     val ambientArtworkSource: String = "",
     val ambientIsOfflineMode: Boolean = false,
+    val ambientCarMode: Boolean = false,
+    val ambientMotionEnabled: Boolean = true,
     val activeOverlay: PlayerOverlay = PlayerOverlay.NONE
 ) {
     val isAmbientModeVisible: Boolean
@@ -228,6 +230,14 @@ class PlayerUiStateStore(
 
     fun setAudioQuality(quality: AudioQuality) {
         state = state.copy(audioQuality = quality)
+    }
+
+    fun setAmbientCarMode(enabled: Boolean) {
+        state = state.copy(ambientCarMode = enabled)
+    }
+
+    fun setAmbientMotionEnabled(enabled: Boolean) {
+        state = state.copy(ambientMotionEnabled = enabled)
     }
 
     fun setShowAllFilesAccessOption(show: Boolean) {

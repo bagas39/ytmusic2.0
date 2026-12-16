@@ -1,19 +1,14 @@
 package com.bagas39.ytmusic2.stats
 
+import com.bagas39.ytmusic2.data.local.TrackIdentity
 import com.bagas39.ytmusic2.lyrics.LyricsMatcher
 
 class ListeningStatsStore(
     private val clockMs: () -> Long = { System.currentTimeMillis() }
 ) {
 
-    private data class NormalizedTrack(
-        val trackKey: String,
-        val title: String,
-        val artist: String
-    )
-
     private data class ActiveSession(
-        val trackKey: String,
+        var trackKey: String,
         var title: String,
         var artist: String,
         var videoId: String,
@@ -112,7 +107,7 @@ class ListeningStatsStore(
         val current = activeSession
 
         if (current != null &&
-            current.trackKey == normalized.trackKey &&
+            current.trackKey == normalized.canonicalKey &&
             current.isOffline == isOffline
         ) {
             val isReplay = handlePotentialReplayOrAccumulate(
@@ -146,10 +141,10 @@ class ListeningStatsStore(
             closeSession(now)
         }
 
-        val existing = trackStats[normalized.trackKey]
+        val existing = trackStats[normalized.canonicalKey]
         val resolvedVideoId = cleanVideoId.ifBlank { existing?.lastVideoId.orEmpty() }
         val nextSession = ActiveSession(
-            trackKey = normalized.trackKey,
+            trackKey = normalized.canonicalKey,
             title = normalized.title,
             artist = normalized.artist,
             videoId = resolvedVideoId,
@@ -161,9 +156,88 @@ class ListeningStatsStore(
         )
         activeSession = nextSession
         if (cleanVideoId.isNotBlank()) {
-            updateTrackVideoIdIfPresent(normalized.trackKey, cleanVideoId)
+            updateTrackVideoIdIfPresent(normalized.canonicalKey, cleanVideoId)
         }
         return null
+    }
+
+    /**
+     * Upgrades the active offline session's title, artist, and video ID once async ID3/Room
+     * metadata finishes loading, merging any temporary artist-less record into the canonical track.
+     */
+    fun upgradeActiveOfflineMetadata(
+        rawTitle: String,
+        rawArtist: String,
+        videoId: String = ""
+    ): Boolean {
+        val session = activeSession ?: return false
+        if (!session.isOffline) return false
+        val normalized = normalizeTrack(rawTitle, rawArtist) ?: return false
+        val cleanVideoId = videoId.trim()
+        val oldKey = session.trackKey
+
+        if (oldKey == normalized.canonicalKey) {
+            session.title = normalized.title
+            if (normalized.artist.isNotBlank()) {
+                session.artist = normalized.artist
+            }
+            if (cleanVideoId.isNotBlank()) {
+                session.videoId = cleanVideoId
+                updateTrackVideoIdIfPresent(oldKey, cleanVideoId)
+            }
+            return false
+        }
+
+        if (oldKey.startsWith("::")) {
+            val oldEntry = trackStats.remove(oldKey)
+            if (oldEntry != null) {
+                val targetPrev = trackStats[normalized.canonicalKey]
+                val mergedArtist = normalized.artist.ifBlank {
+                    oldEntry.artist.ifBlank { targetPrev?.artist.orEmpty() }
+                }
+                val mergedVideoId = cleanVideoId.ifBlank {
+                    targetPrev?.lastVideoId.orEmpty().ifBlank { oldEntry.lastVideoId }
+                }
+                trackStats[normalized.canonicalKey] = TrackStatEntry(
+                    trackKey = normalized.canonicalKey,
+                    title = normalized.title,
+                    artist = mergedArtist,
+                    lastVideoId = mergedVideoId,
+                    playCount = (targetPrev?.playCount ?: 0) + oldEntry.playCount,
+                    totalListenMs = (targetPrev?.totalListenMs ?: 0L) + oldEntry.totalListenMs,
+                    lastPlayedAtMs = maxOf(targetPrev?.lastPlayedAtMs ?: 0L, oldEntry.lastPlayedAtMs),
+                    autoDownloadDismissed = (targetPrev?.autoDownloadDismissed ?: false) || oldEntry.autoDownloadDismissed,
+                    lastAutoDownloadPromptAtMs = maxOf(
+                        targetPrev?.lastAutoDownloadPromptAtMs ?: 0L,
+                        oldEntry.lastAutoDownloadPromptAtMs
+                    )
+                )
+                for (i in playEvents.indices) {
+                    val event = playEvents[i]
+                    if (event.trackKey == oldKey) {
+                        playEvents[i] = event.copy(
+                            trackKey = normalized.canonicalKey,
+                            title = normalized.title,
+                            artist = mergedArtist
+                        )
+                    }
+                }
+                isDirty = true
+            }
+        }
+
+        val existingTarget = trackStats[normalized.canonicalKey]
+        session.trackKey = normalized.canonicalKey
+        session.title = normalized.title
+        session.artist = normalized.artist.ifBlank { existingTarget?.artist.orEmpty() }
+        val resolvedVideoId = cleanVideoId.ifBlank {
+            session.videoId.ifBlank { existingTarget?.lastVideoId.orEmpty() }
+        }
+        session.videoId = resolvedVideoId
+        if (cleanVideoId.isNotBlank()) {
+            updateTrackVideoIdIfPresent(normalized.canonicalKey, cleanVideoId)
+        }
+        return true
     }
 
     fun onPlaybackProgress(
@@ -273,7 +347,7 @@ class ListeningStatsStore(
 
     fun getTrackPlayCount(rawTitle: String, rawArtist: String): Int {
         val normalized = normalizeTrack(rawTitle, rawArtist) ?: return 0
-        return trackStats[normalized.trackKey]?.playCount ?: 0
+        return trackStats[normalized.canonicalKey]?.playCount ?: 0
     }
 
     fun getSummary(
@@ -423,6 +497,37 @@ class ListeningStatsStore(
 
     fun serialize(): String = serializeSnapshot(captureSnapshot())
 
+    fun restoreSnapshot(snapshot: PersistSnapshot) {
+        activeSession = null
+        trackStats.clear()
+        playEvents.clear()
+        adEvents.clear()
+
+        smartAutoDownloadMode = snapshot.smartAutoDownloadMode
+        autoDownloadThreshold = snapshot.autoDownloadThreshold.coerceAtLeast(2)
+        allTimeListenMs = snapshot.allTimeListenMs.coerceAtLeast(0L)
+        allTimePlayCount = snapshot.allTimePlayCount.coerceAtLeast(0)
+        allTimeAdsSkipped = snapshot.allTimeAdsSkipped.coerceAtLeast(0)
+        allTimeAdSecondsSaved = snapshot.allTimeAdSecondsSaved.coerceAtLeast(0)
+
+        for (entry in snapshot.tracks) {
+            if (entry.trackKey.isNotBlank() && entry.title.isNotBlank()) {
+                trackStats[entry.trackKey] = entry
+            }
+        }
+        for (event in snapshot.playEvents) {
+            if (event.trackKey.isNotBlank() && event.title.isNotBlank()) {
+                playEvents.add(event)
+            }
+        }
+        for (ad in snapshot.adEvents) {
+            if (ad.count > 0) {
+                adEvents.add(ad)
+            }
+        }
+        finalizeRestoredState()
+    }
+
     fun restore(serialized: String?) {
         if (serialized.isNullOrBlank()) return
 
@@ -499,6 +604,10 @@ class ListeningStatsStore(
             }
         }
 
+        finalizeRestoredState()
+    }
+
+    private fun finalizeRestoredState() {
         // Pastikan total all-time minimal selaras dengan agregat record track yang tersimpan.
         val sumTrackListen = trackStats.values.sumOf { it.totalListenMs }
         val sumTrackPlays = trackStats.values.sumOf { it.playCount }
@@ -703,37 +812,11 @@ class ListeningStatsStore(
         }
     }
 
-    private fun normalizeTrack(rawTitle: String, rawArtist: String): NormalizedTrack? {
-        val trimmedRaw = rawTitle.trim()
-        if (trimmedRaw.isBlank()) return null
-        if (trimmedRaw.lowercase() in PLACEHOLDER_TITLES) return null
-
-        val strippedArtist = rawArtist
-            .substringBefore("•")
-            .substringBefore("·")
-            .trim()
-        val (sanitizedTitle, sanitizedArtist) = LyricsMatcher.sanitizeTitleAndArtist(
-            rawTitle = trimmedRaw,
-            rawArtist = strippedArtist
-        )
-        val finalTitle = sanitizedTitle.ifBlank { trimmedRaw }.trim()
-        if (finalTitle.lowercase() in PLACEHOLDER_TITLES) return null
-
-        val normTitle = LyricsMatcher.normalizeForMatch(finalTitle)
-        if (normTitle.isEmpty()) return null
-
-        val finalArtist = sanitizedArtist.trim()
-        val normArtist = LyricsMatcher.normalizeForMatch(finalArtist)
-        val trackKey = if (normArtist.isNotEmpty()) {
-            "$normArtist::$normTitle"
-        } else {
-            "::$normTitle"
-        }
-        return NormalizedTrack(
-            trackKey = trackKey,
-            title = finalTitle,
-            artist = finalArtist
-        )
+    private fun normalizeTrack(
+        rawTitle: String,
+        rawArtist: String
+    ): TrackIdentity.NormalizedTrackIdentity? {
+        return TrackIdentity.normalizeTrack(rawTitle, rawArtist)
     }
 
     private fun artistKeyOrNull(artist: String): String? {
@@ -855,13 +938,6 @@ class ListeningStatsStore(
         const val MAX_AD_EVENTS = 600
         const val FALLBACK_AD_SECONDS = 15
         const val SERIALIZATION_VERSION = "v1"
-
-        private val PLACEHOLDER_TITLES = setOf(
-            "youtube music",
-            "memutar file offline",
-            "siap memutar",
-            "tidak ada lagu yang diputar"
-        )
 
         fun serializeSnapshot(snapshot: PersistSnapshot): String {
             val sb = StringBuilder()

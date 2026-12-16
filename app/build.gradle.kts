@@ -3,6 +3,8 @@ import java.io.File
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
+    alias(libs.plugins.ksp)
+    alias(libs.plugins.room)
     alias(libs.plugins.roborazzi)
 }
 
@@ -124,6 +126,10 @@ roborazzi {
     outputDir.set(file("src/test/snapshots/images"))
 }
 
+room {
+    schemaDirectory("$projectDir/schemas")
+}
+
 androidComponents.onVariants { variant ->
     val capName = variant.name.replaceFirstChar { it.uppercase() }
     val slimTask = tasks.register<SlimYtdlpRuntimeTask>("slim${capName}YtdlpRuntime") {
@@ -157,6 +163,10 @@ dependencies {
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.androidx.lifecycle.runtime.ktx)
     implementation(libs.androidx.lifecycle.viewmodel.ktx)
+    implementation(libs.androidx.room.runtime)
+    implementation(libs.androidx.room.ktx)
+    ksp(libs.androidx.room.compiler)
+    implementation(libs.androidx.datastore.preferences)
 
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.compose.ui)
@@ -168,6 +178,7 @@ dependencies {
 
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
+    testImplementation(libs.androidx.room.testing)
     testImplementation(libs.robolectric)
     testImplementation(libs.roborazzi)
     testImplementation(libs.roborazzi.compose)

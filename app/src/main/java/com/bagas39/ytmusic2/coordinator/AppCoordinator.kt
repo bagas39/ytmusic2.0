@@ -18,6 +18,12 @@ import com.bagas39.ytmusic2.KeepAliveWebView
 import com.bagas39.ytmusic2.MusicBackgroundService
 import com.bagas39.ytmusic2.R
 import com.bagas39.ytmusic2.audiofx.AudioFxManager
+import com.bagas39.ytmusic2.data.local.ListeningStatsRoomRepository
+import com.bagas39.ytmusic2.data.local.OfflineTrackMetadataResolver
+import com.bagas39.ytmusic2.data.local.db.YtmDatabase
+import com.bagas39.ytmusic2.data.preferences.AppPreferencesRepository
+import com.bagas39.ytmusic2.data.preferences.AppPreferencesStoreProvider
+import com.bagas39.ytmusic2.data.preferences.AppSettings
 import com.bagas39.ytmusic2.downloader.CapturedOnlineSong
 import com.bagas39.ytmusic2.downloader.DownloadExecutionPort
 import com.bagas39.ytmusic2.downloader.OfflineLibraryHostPort
@@ -57,7 +63,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -77,14 +85,25 @@ class AppCoordinator(private val activity: AppCompatActivity) {
     private lateinit var playbackSession: PlaybackSession
     private lateinit var syncedLyricsSession: SyncedLyricsSession
     private lateinit var offlineLibraryWorkflow: OfflineLibraryWorkflow
+    private lateinit var appPreferences: AppPreferencesRepository
+    private lateinit var statsRepository: ListeningStatsRoomRepository
+    private lateinit var offlineTrackMetadataResolver: OfflineTrackMetadataResolver
 
     private val coordinatorScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var sleepTimerJob: Job? = null
+    private var offlineMetadataJob: Job? = null
     private var sleepTimerRemainingMs: Long = 0L
     private var selectedWrappedWindow: StatsTimeWindow = StatsTimeWindow.LAST_7_DAYS
     @Volatile private var isActivityVisible: Boolean = false
     @Volatile private var isCoordinatorDestroyed: Boolean = false
     private var backgroundScriptsInjected: Boolean = false
+    private var dataSaverTouchedByUser: Boolean = false
+    private var audioQualityTouchedByUser: Boolean = false
+    private var ambientCarTouchedByUser: Boolean = false
+    private var ambientMotionTouchedByUser: Boolean = false
+    private var audioFxTouchedByUser: Boolean = false
+    private var shuffleTouchedByUser: Boolean = false
+    private var repeatTouchedByUser: Boolean = false
 
     private val audioManager: AudioManager? by lazy {
         activity.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
@@ -155,7 +174,11 @@ class AppCoordinator(private val activity: AppCompatActivity) {
         viewController = PlayerViewController(activity, playerUiViewModel)
         dialogManager = AppDialogManager(activity)
 
-        listeningStats = ListeningStatsManager(activity).apply {
+        appPreferences = AppPreferencesStoreProvider.get(activity)
+        statsRepository = ListeningStatsRoomRepository(YtmDatabase.getInstance(activity))
+        offlineTrackMetadataResolver = OfflineTrackMetadataResolver(statsRepository)
+
+        listeningStats = ListeningStatsManager(activity, statsRepository).apply {
             onAutoDownloadSuggested = { candidate, mode ->
                 launchOnMainIfActive {
                     if (::offlineLibraryWorkflow.isInitialized) {
@@ -164,22 +187,66 @@ class AppCoordinator(private val activity: AppCompatActivity) {
                 }
             }
         }
-        val adStats = listeningStats.getAdStatsSnapshot()
-        viewController.setInitialAdStats(adStats.totalAdsSkipped, adStats.totalAdSecondsSaved)
-        refreshWrappedSummary()
 
-        val initialPrefs = activity.getSharedPreferences("ytm_prefs", android.content.Context.MODE_PRIVATE)
+        val defaultSettings = AppSettings()
+        viewController.setDataSaverEnabled(defaultSettings.dataSaverEnabled)
+        viewController.setAudioQuality(defaultSettings.audioQuality)
+        viewController.setAmbientCarMode(defaultSettings.ambientCarMode)
+        viewController.setAmbientMotionEnabled(defaultSettings.ambientMotionEnabled)
 
-        val savedDataSaver = initialPrefs.getBoolean("data_saver_enabled", false)
-        viewController.setDataSaverEnabled(savedDataSaver)
-
-        val savedQualityName = initialPrefs.getString("audio_quality", AudioQuality.AUTO.name)
-        val savedQuality = AudioQuality.fromName(savedQualityName)
-        viewController.setAudioQuality(savedQuality)
-
-        initModules(savedDataSaver, savedQuality)
+        initModules(defaultSettings.dataSaverEnabled, defaultSettings.audioQuality)
         offlineLibraryWorkflow.refreshAllFilesAccessOption()
-        webManager.setDataSaverEnabled(savedDataSaver)
+        webManager.setDataSaverEnabled(defaultSettings.dataSaverEnabled)
+
+        coordinatorScope.launch {
+            val loadedSettings = try {
+                coroutineScope {
+                    val statsJob = async(Dispatchers.IO) {
+                        listeningStats.awaitInitialized()
+                    }
+                    val prefsJob = async(Dispatchers.IO) {
+                        appPreferences.readCurrentSettings()
+                    }
+                    statsJob.await()
+                    prefsJob.await()
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                defaultSettings
+            }
+            if (isCoordinatorDestroyed || activity.isDestroyed) return@launch
+
+            val adStats = listeningStats.getAdStatsSnapshot()
+            viewController.setInitialAdStats(adStats.totalAdsSkipped, adStats.totalAdSecondsSaved)
+            refreshWrappedSummary()
+
+            if (!dataSaverTouchedByUser) {
+                viewController.setDataSaverEnabled(loadedSettings.dataSaverEnabled)
+                streamOptimizer.setDataSaverEnabled(loadedSettings.dataSaverEnabled)
+                webManager.setDataSaverEnabled(loadedSettings.dataSaverEnabled)
+            }
+            if (!audioQualityTouchedByUser) {
+                viewController.setAudioQuality(loadedSettings.audioQuality)
+                streamOptimizer.setAudioQuality(loadedSettings.audioQuality, applyImmediately = false)
+                downloader.audioQuality = loadedSettings.audioQuality
+            }
+            if (!ambientCarTouchedByUser) {
+                viewController.setAmbientCarMode(loadedSettings.ambientCarMode)
+            }
+            if (!ambientMotionTouchedByUser) {
+                viewController.setAmbientMotionEnabled(loadedSettings.ambientMotionEnabled)
+            }
+            if (!audioFxTouchedByUser) {
+                audioFxManager.restorePersistedState(loadedSettings.audioFxState)
+            }
+            if (!shuffleTouchedByUser || !repeatTouchedByUser) {
+                offlinePlayer.restorePlaybackModes(
+                    shuffle = if (shuffleTouchedByUser) offlinePlayer.isShuffle else loadedSettings.isShuffle,
+                    repeat = if (repeatTouchedByUser) offlinePlayer.repeatMode else loadedSettings.repeatMode
+                )
+            }
+        }
 
         coordinatorScope.launch(Dispatchers.IO) {
             try {
@@ -323,9 +390,10 @@ class AppCoordinator(private val activity: AppCompatActivity) {
                         null
                     }
                     return if (offlineSong != null) {
+                        val cachedMeta = offlineTrackMetadataResolver.getCachedOrFilenameFallback(offlineSong)
                         LyricsTrackContext(
-                            title = offlineSong.nameWithoutExtension,
-                            artist = "",
+                            title = cachedMeta.title.ifBlank { offlineSong.nameWithoutExtension },
+                            artist = cachedMeta.artist,
                             durationMs = offlinePlayer.currentDurationMs,
                             isPlaying = offlinePlayer.isPlaying,
                             positionMs = offlinePlayer.currentPositionMs,
@@ -387,6 +455,14 @@ class AppCoordinator(private val activity: AppCompatActivity) {
 
         downloader = SongDownloader(activity).apply {
             audioQuality = initialQuality
+            onAudioDownloaded = { videoId, title, artist, file ->
+                offlineTrackMetadataResolver.registerDownloadedTrack(
+                    videoId = videoId,
+                    rawTitle = title,
+                    rawArtist = artist,
+                    file = file
+                )
+            }
             init(onInitFailed = { error ->
                 if (!activity.isFinishing && !activity.isDestroyed && !isCoordinatorDestroyed) {
                     Toast.makeText(activity, "Gagal init yt-dlp: $error", Toast.LENGTH_LONG).show()
@@ -395,7 +471,13 @@ class AppCoordinator(private val activity: AppCompatActivity) {
         }
 
         val webView = activity.findViewById<KeepAliveWebView>(R.id.webViewYoutubeMusic)
-        audioFxManager = AudioFxManager(activity, webView).apply {
+        audioFxManager = AudioFxManager(
+            webView = webView,
+            onPersistState = { fxState ->
+                audioFxTouchedByUser = true
+                appPreferences.saveAudioFxStateAsync(fxState)
+            }
+        ).apply {
             onStateChanged = { fxState ->
                 launchOnMainIfActive {
                     viewController.updateAudioFxState(fxState)
@@ -503,8 +585,10 @@ class AppCoordinator(private val activity: AppCompatActivity) {
                 audioFxManager.detachOfflineEffects()
             }
             onTrackPrepared = { file, index, total, durationMs ->
+                val quickMeta = offlineTrackMetadataResolver.getCachedOrFilenameFallback(file)
+                val resolvedTitle = quickMeta.title.ifBlank { file.nameWithoutExtension }
                 val track = OfflineTrackSnapshot(
-                    title = file.nameWithoutExtension,
+                    title = resolvedTitle,
                     filePath = file.absolutePath,
                     playlistIndex = index,
                     playlistSize = total,
@@ -514,13 +598,49 @@ class AppCoordinator(private val activity: AppCompatActivity) {
                 )
                 val actuallyPlaying = playbackSession.onOfflineTrackPrepared(track)
                 if (actuallyPlaying) {
-                    listeningStats.onOfflineTrackPrepared(file.nameWithoutExtension, durationMs.toLong())
+                    listeningStats.onOfflineTrackPrepared(
+                        rawTitle = resolvedTitle,
+                        rawArtist = quickMeta.artist,
+                        durationMs = durationMs.toLong(),
+                        videoId = quickMeta.videoId
+                    )
                 } else {
-                    listeningStats.updateOfflineTrackTitle(file.nameWithoutExtension)
+                    listeningStats.updateOfflineTrackMetadata(
+                        rawTitle = resolvedTitle,
+                        rawArtist = quickMeta.artist,
+                        videoId = quickMeta.videoId
+                    )
                 }
                 viewController.showOfflinePlayer(file.nameWithoutExtension, durationMs)
                 viewController.updatePlayPauseButton(actuallyPlaying)
                 syncedLyricsSession.onOfflineTrackPrepared(file)
+
+                offlineMetadataJob?.cancel()
+                val targetPath = file.absolutePath
+                offlineMetadataJob = coordinatorScope.launch(Dispatchers.IO) {
+                    val resolved = offlineTrackMetadataResolver.resolveForFile(file, durationMs.toLong())
+                    withContext(Dispatchers.Main.immediate) {
+                        if (isCoordinatorDestroyed || activity.isDestroyed) return@withContext
+                        if (offlinePlayer.currentSong?.absolutePath != targetPath) return@withContext
+                        if (resolved.title != quickMeta.title ||
+                            resolved.artist != quickMeta.artist ||
+                            resolved.videoId != quickMeta.videoId
+                        ) {
+                            listeningStats.updateOfflineTrackMetadata(
+                                rawTitle = resolved.title,
+                                rawArtist = resolved.artist,
+                                videoId = resolved.videoId,
+                                isPlaying = offlinePlayer.isPlaying,
+                                positionMs = offlinePlayer.currentPositionMs,
+                                durationMs = offlinePlayer.currentDurationMs
+                            )
+                            syncedLyricsSession.onOfflinePlaybackStateChanged()
+                            if (quickMeta.artist.isBlank() && resolved.artist.isNotBlank()) {
+                                syncedLyricsSession.onOfflineTrackPrepared(file)
+                            }
+                        }
+                    }
+                }
             }
             onPlaybackStateChanged = stateChanged@{ isPlaying ->
                 val result = playbackSession.onOfflinePlaybackStateChanged(
@@ -654,7 +774,13 @@ class AppCoordinator(private val activity: AppCompatActivity) {
                     )
                 }
 
-                override fun deleteSongAndCompanions(file: File): Boolean = FileUtils.deleteSongAndCompanions(file)
+                override fun deleteSongAndCompanions(file: File): Boolean {
+                    val deleted = FileUtils.deleteSongAndCompanions(file)
+                    if (deleted) {
+                        offlineTrackMetadataResolver.onLocalFileDeletedAsync(file)
+                    }
+                    return deleted
+                }
 
                 override fun deleteLocalLyrics(file: File): Boolean = LyricsRepository.deleteLocalLyrics(file)
 
@@ -868,6 +994,14 @@ class AppCoordinator(private val activity: AppCompatActivity) {
             viewController.showWrappedSheet()
         }
         viewController.onAmbientModeClicked = { openAmbientMode() }
+        viewController.onAmbientCarModeToggled = { enabled ->
+            ambientCarTouchedByUser = true
+            appPreferences.saveAmbientCarModeAsync(enabled)
+        }
+        viewController.onAmbientMotionToggled = { enabled ->
+            ambientMotionTouchedByUser = true
+            appPreferences.saveAmbientMotionEnabledAsync(enabled)
+        }
         viewController.onWrappedWindowSelected = { window ->
             refreshWrappedSummary(window)
         }
@@ -890,8 +1024,8 @@ class AppCoordinator(private val activity: AppCompatActivity) {
         viewController.onSleepTimerClicked = { showSleepTimerOptions() }
         viewController.onOfflineCloseClicked = { offlinePlayer.stop() }
         viewController.onDataSaverToggled = { isEnabled ->
-            val prefs = activity.getSharedPreferences("ytm_prefs", android.content.Context.MODE_PRIVATE)
-            prefs.edit().putBoolean("data_saver_enabled", isEnabled).apply()
+            dataSaverTouchedByUser = true
+            appPreferences.saveDataSaverEnabledAsync(isEnabled)
             streamOptimizer.setDataSaverEnabled(isEnabled)
             webManager.setDataSaverEnabled(isEnabled)
             Toast.makeText(
@@ -903,8 +1037,8 @@ class AppCoordinator(private val activity: AppCompatActivity) {
         viewController.onAudioQualityChanged = { quality ->
             val changed = quality != streamOptimizer.audioQuality
             val shouldReloadOnline = changed && !offlinePlayer.isOfflineActive
-            val prefs = activity.getSharedPreferences("ytm_prefs", android.content.Context.MODE_PRIVATE)
-            prefs.edit().putString("audio_quality", quality.name).apply()
+            audioQualityTouchedByUser = true
+            appPreferences.saveAudioQualityAsync(quality)
             streamOptimizer.setAudioQuality(quality, applyImmediately = shouldReloadOnline)
             downloader.audioQuality = quality
             Toast.makeText(
@@ -915,11 +1049,15 @@ class AppCoordinator(private val activity: AppCompatActivity) {
         }
         viewController.onShuffleClicked = {
             val enabled = offlinePlayer.toggleShuffle()
+            shuffleTouchedByUser = true
+            appPreferences.saveShuffleEnabledAsync(enabled)
             val text = if (enabled) "Shuffle: Aktif" else "Shuffle: Nonaktif"
             Toast.makeText(activity, text, Toast.LENGTH_SHORT).show()
         }
         viewController.onRepeatClicked = {
             val mode = offlinePlayer.cycleRepeatMode()
+            repeatTouchedByUser = true
+            appPreferences.saveRepeatModeAsync(mode)
             val text = when (mode) {
                 com.bagas39.ytmusic2.player.RepeatMode.OFF -> "Repeat: Nonaktif"
                 com.bagas39.ytmusic2.player.RepeatMode.ALL -> "Repeat: Semua Lagu"
@@ -1243,7 +1381,12 @@ class AppCoordinator(private val activity: AppCompatActivity) {
         isCoordinatorDestroyed = true
         isActivityVisible = false
         cancelSleepTimer()
+        offlineMetadataJob?.cancel()
+        offlineMetadataJob = null
         coordinatorScope.cancel()
+        if (::downloader.isInitialized) {
+            downloader.onAudioDownloaded = null
+        }
         if (::playbackSession.isInitialized) {
             playbackSession.destroy()
         }

@@ -1,14 +1,36 @@
 package com.bagas39.ytmusic2.stats
 
 import android.content.Context
-import java.util.concurrent.Executors
-import java.util.concurrent.RejectedExecutionException
+import com.bagas39.ytmusic2.data.local.ListeningStatsRoomRepository
+import com.bagas39.ytmusic2.data.local.db.YtmDatabase
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
-class ListeningStatsManager(context: Context) {
+/**
+ * Thread-safe coordinator for Local Wrapped listening statistics persisted in Room SQLite
+ * with conflated single-writer coroutine scheduling and one-time legacy TSV migration.
+ */
+class ListeningStatsManager(
+    context: Context,
+    private val repository: ListeningStatsRoomRepository =
+        ListeningStatsRoomRepository(YtmDatabase.getInstance(context)),
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val clockMs: () -> Long = { System.currentTimeMillis() }
+) {
 
     private data class VersionedSnapshot(
         val version: Long,
@@ -16,30 +38,67 @@ class ListeningStatsManager(context: Context) {
     )
 
     private val appContext = context.applicationContext
-    private val statsPrefs = appContext.getSharedPreferences(STATS_PREFS_NAME, Context.MODE_PRIVATE)
+    private val legacyStatsPrefs = appContext.getSharedPreferences(STATS_PREFS_NAME, Context.MODE_PRIVATE)
     private val legacyPrefs = appContext.getSharedPreferences(LEGACY_PREFS_NAME, Context.MODE_PRIVATE)
-    private val store = ListeningStatsStore()
+    private val store = ListeningStatsStore(clockMs = clockMs)
     private val lock = Any()
-    private val prefsWriteLock = Any()
-    private val persistExecutor = Executors.newSingleThreadExecutor { runnable ->
-        Thread(runnable, "ytm-stats-persist").apply { isDaemon = true }
-    }
+    private val persistScope = CoroutineScope(SupervisorJob() + ioDispatcher)
+    private val persistMutex = Mutex()
+    private val initMutex = Mutex()
+    private val initDeferred = CompletableDeferred<Unit>()
+
     private val latestVersion = AtomicLong(0L)
     private val persistedVersion = AtomicLong(0L)
     private val pendingSnapshot = AtomicReference<VersionedSnapshot?>(null)
     private val persistScheduled = AtomicBoolean(false)
     private val isShutDown = AtomicBoolean(false)
 
+    private var isLoaded = false
+    private val pendingPreInitOps = mutableListOf<() -> (() -> Unit)?>()
+
+    private var currentOfflineTitle: String = ""
+    private var currentOfflineArtist: String = ""
+    private var currentOfflineVideoId: String = ""
+
     var onAutoDownloadSuggested: ((candidate: AutoDownloadCandidate, mode: SmartAutoDownloadMode) -> Unit)? = null
 
-    init {
-        synchronized(lock) {
-            store.restore(statsPrefs.getString(KEY_STATS_PAYLOAD, null))
-            val legacyAds = legacyPrefs.getInt(KEY_LEGACY_ADS_SKIPPED, 0)
-            val legacySeconds = legacyPrefs.getInt(KEY_LEGACY_AD_SECONDS, 0)
-            store.syncLegacyAdTotals(legacyAds, legacySeconds)
-            persistIfDirtyLocked()
+    suspend fun awaitInitialized() {
+        if (initDeferred.isCompleted || isShutDown.get()) {
+            if (!initDeferred.isCompleted) {
+                initDeferred.complete(Unit)
+            }
+            return
         }
+        var replayCallbacks: List<() -> Unit> = emptyList()
+        initMutex.withLock {
+            if (initDeferred.isCompleted) return@withLock
+            if (isShutDown.get()) {
+                initDeferred.complete(Unit)
+                return@withLock
+            }
+            try {
+                val loaded = withContext(ioDispatcher) {
+                    repository.loadOrMigrateInitialSnapshot(legacyStatsPrefs, legacyPrefs)
+                }
+                val collected = mutableListOf<() -> Unit>()
+                synchronized(lock) {
+                    store.restoreSnapshot(loaded)
+                    isLoaded = true
+                    val ops = pendingPreInitOps.toList()
+                    pendingPreInitOps.clear()
+                    ops.forEach { op ->
+                        op.invoke()?.let { collected.add(it) }
+                    }
+                    persistIfDirtyLocked()
+                }
+                replayCallbacks = collected
+                initDeferred.complete(Unit)
+            } catch (t: Throwable) {
+                initDeferred.completeExceptionally(t)
+                throw t
+            }
+        }
+        replayCallbacks.forEach { it.invoke() }
     }
 
     fun onOnlineTrackStateChanged(
@@ -50,10 +109,8 @@ class ListeningStatsManager(context: Context) {
         durationMs: Long,
         videoId: String?
     ) {
-        var candidate: AutoDownloadCandidate? = null
-        var mode = SmartAutoDownloadMode.SUGGEST
-        synchronized(lock) {
-            candidate = store.onTrackStateChanged(
+        val callback = mutateOrEnqueue {
+            val candidate = store.onTrackStateChanged(
                 rawTitle = title,
                 rawArtist = artist,
                 isPlaying = isPlaying,
@@ -62,93 +119,142 @@ class ListeningStatsManager(context: Context) {
                 isOffline = false,
                 videoId = videoId.orEmpty()
             )
-            mode = store.getSmartAutoDownloadMode()
-            persistIfDirtyLocked()
+            val mode = store.getSmartAutoDownloadMode()
+            candidate?.let { { notifyAutoDownloadCandidate(it, mode) } }
         }
-        candidate?.let { notifyAutoDownloadCandidate(it, mode) }
+        callback?.invoke()
     }
 
     fun onOnlinePlaybackProgress(positionMs: Long, durationMs: Long) {
-        var candidate: AutoDownloadCandidate? = null
-        var mode = SmartAutoDownloadMode.SUGGEST
-        synchronized(lock) {
-            candidate = store.onPlaybackProgress(
+        val callback = mutateOrEnqueue {
+            val candidate = store.onPlaybackProgress(
                 positionMs = positionMs,
                 durationMs = durationMs,
                 isOffline = false
             )
-            mode = store.getSmartAutoDownloadMode()
-            persistIfDirtyLocked()
+            val mode = store.getSmartAutoDownloadMode()
+            candidate?.let { { notifyAutoDownloadCandidate(it, mode) } }
         }
-        candidate?.let { notifyAutoDownloadCandidate(it, mode) }
+        callback?.invoke()
     }
 
-    fun onOfflineTrackPrepared(rawTitle: String, durationMs: Long) {
-        synchronized(lock) {
-            currentOfflineFallbackTitle = rawTitle.takeIf { it.isNotBlank() }
+    fun onOfflineTrackPrepared(
+        rawTitle: String,
+        rawArtist: String = "",
+        durationMs: Long,
+        videoId: String = ""
+    ) {
+        mutateOrEnqueue {
+            currentOfflineTitle = rawTitle.trim()
+            currentOfflineArtist = rawArtist.trim()
+            currentOfflineVideoId = videoId.trim()
             store.onTrackStateChanged(
-                rawTitle = rawTitle,
-                rawArtist = "",
+                rawTitle = currentOfflineTitle,
+                rawArtist = currentOfflineArtist,
                 isPlaying = true,
                 positionMs = 0L,
                 durationMs = durationMs,
                 isOffline = true,
-                videoId = ""
+                videoId = currentOfflineVideoId
             )
-            persistIfDirtyLocked()
+            null
         }
     }
 
-    fun onOfflinePlaybackStateChanged(isPlaying: Boolean, positionMs: Long, durationMs: Long) {
-        synchronized(lock) {
-            val activeSummaryTitle = currentOfflineFallbackTitle
-            if (activeSummaryTitle != null) {
+    fun updateOfflineTrackMetadata(
+        rawTitle: String,
+        rawArtist: String = "",
+        videoId: String = "",
+        isPlaying: Boolean? = null,
+        positionMs: Long = 0L,
+        durationMs: Long = 0L
+    ) {
+        mutateOrEnqueue {
+            currentOfflineTitle = rawTitle.trim()
+            currentOfflineArtist = rawArtist.trim()
+            if (videoId.isNotBlank()) {
+                currentOfflineVideoId = videoId.trim()
+            }
+            val upgraded = store.upgradeActiveOfflineMetadata(
+                rawTitle = currentOfflineTitle,
+                rawArtist = currentOfflineArtist,
+                videoId = currentOfflineVideoId
+            )
+            if (!upgraded && isPlaying != null && currentOfflineTitle.isNotBlank()) {
                 store.onTrackStateChanged(
-                    rawTitle = activeSummaryTitle,
-                    rawArtist = "",
+                    rawTitle = currentOfflineTitle,
+                    rawArtist = currentOfflineArtist,
                     isPlaying = isPlaying,
                     positionMs = positionMs,
                     durationMs = durationMs,
                     isOffline = true,
-                    videoId = ""
+                    videoId = currentOfflineVideoId
+                )
+            }
+            null
+        }
+    }
+
+    fun onOfflinePlaybackStateChanged(isPlaying: Boolean, positionMs: Long, durationMs: Long) {
+        mutateOrEnqueue {
+            if (currentOfflineTitle.isNotBlank()) {
+                store.onTrackStateChanged(
+                    rawTitle = currentOfflineTitle,
+                    rawArtist = currentOfflineArtist,
+                    isPlaying = isPlaying,
+                    positionMs = positionMs,
+                    durationMs = durationMs,
+                    isOffline = true,
+                    videoId = currentOfflineVideoId
                 )
             } else {
                 store.onPlaybackProgress(positionMs, durationMs, isOffline = true)
             }
-            persistIfDirtyLocked()
+            null
         }
     }
 
     fun onOfflinePlaybackProgress(positionMs: Long, durationMs: Long) {
-        synchronized(lock) {
+        mutateOrEnqueue {
             store.onPlaybackProgress(
                 positionMs = positionMs,
                 durationMs = durationMs,
                 isOffline = true
             )
-            persistIfDirtyLocked()
+            null
         }
     }
 
     fun onOfflinePlayerStopped() {
-        synchronized(lock) {
-            currentOfflineFallbackTitle = null
+        mutateOrEnqueue {
+            currentOfflineTitle = ""
+            currentOfflineArtist = ""
+            currentOfflineVideoId = ""
             store.onPlaybackStopped(isOffline = true)
-            persistIfDirtyLocked()
+            null
         }
     }
 
     fun recordAdsSkipped(count: Int, durationSeconds: Int): AdStatsSnapshot {
         synchronized(lock) {
-            val snapshot = store.recordAdsSkipped(count, durationSeconds)
-            persistIfDirtyLocked()
-            enqueuePersistTask {
-                legacyPrefs.edit()
-                    .putInt(KEY_LEGACY_ADS_SKIPPED, snapshot.totalAdsSkipped)
-                    .putInt(KEY_LEGACY_AD_SECONDS, snapshot.totalAdSecondsSaved)
-                    .apply()
+            if (isLoaded) {
+                return store.recordAdsSkipped(count, durationSeconds).also {
+                    persistIfDirtyLocked()
+                }
             }
-            return snapshot
+            pendingPreInitOps.add {
+                store.recordAdsSkipped(count, durationSeconds)
+                null
+            }
+            val safeCount = count.coerceAtLeast(0)
+            val safeSeconds = if (durationSeconds > 0) durationSeconds else safeCount * ListeningStatsStore.FALLBACK_AD_SECONDS
+            val current = store.getAdStatsSnapshot()
+            return current.copy(
+                totalAdsSkipped = current.totalAdsSkipped + safeCount,
+                totalAdSecondsSaved = current.totalAdSecondsSaved + safeSeconds,
+                weeklyAdsSkipped = current.weeklyAdsSkipped + safeCount,
+                weeklyAdSecondsSaved = current.weeklyAdSecondsSaved + safeSeconds
+            )
         }
     }
 
@@ -163,8 +269,6 @@ class ListeningStatsManager(context: Context) {
         topLimit: Int = 5
     ): ListeningStatsSummary {
         synchronized(lock) {
-            store.flush()
-            persistIfDirtyLocked()
             return store.getSummary(window = window, topLimit = topLimit)
         }
     }
@@ -176,95 +280,108 @@ class ListeningStatsManager(context: Context) {
     }
 
     fun setSmartAutoDownloadMode(mode: SmartAutoDownloadMode) {
-        synchronized(lock) {
+        mutateOrEnqueue {
             store.setSmartAutoDownloadMode(mode)
-            persistIfDirtyLocked()
+            null
         }
     }
 
     fun markAutoDownloadPromptShown(trackKey: String) {
-        synchronized(lock) {
+        mutateOrEnqueue {
             store.markAutoDownloadPromptShown(trackKey)
-            persistIfDirtyLocked()
+            null
         }
     }
 
     fun dismissAutoDownloadForTrack(trackKey: String) {
-        synchronized(lock) {
+        mutateOrEnqueue {
             store.dismissAutoDownloadForTrack(trackKey)
-            persistIfDirtyLocked()
+            null
         }
     }
 
     fun clearListeningHistory(includeAdStats: Boolean = false) {
-        synchronized(lock) {
+        mutateOrEnqueue {
             store.clearListeningHistory(includeAdStats = includeAdStats)
-            persistIfDirtyLocked()
-            if (includeAdStats) {
-                enqueuePersistTask {
-                    legacyPrefs.edit()
-                        .putInt(KEY_LEGACY_ADS_SKIPPED, 0)
-                        .putInt(KEY_LEGACY_AD_SECONDS, 0)
-                        .apply()
-                }
-            }
+            null
         }
     }
 
     fun flushAndPersist() {
+        mutateOrEnqueue {
+            store.flush()
+            null
+        }
+    }
+
+    suspend fun flushAndPersistSync() {
+        awaitInitialized()
         synchronized(lock) {
             store.flush()
             persistIfDirtyLocked()
+        }
+        persistMutex.withLock {
+            drainPendingSnapshotsLocked()
         }
     }
 
     fun shutdown(flushSync: Boolean = true) {
         if (!isShutDown.compareAndSet(false, true)) return
-        persistExecutor.shutdown()
-        try {
-            persistExecutor.awaitTermination(500, TimeUnit.MILLISECONDS)
-        } catch (_: InterruptedException) {
-            Thread.currentThread().interrupt()
-        }
-        val shutdownWrite: Pair<String, AdStatsSnapshot>? = synchronized(lock) {
-            if (flushSync) {
-                store.flush()
-                val hasUnpersistedSnapshot = persistedVersion.get() < latestVersion.get() ||
-                    pendingSnapshot.get() != null
-                val needsWrite = store.isDirty || hasUnpersistedSnapshot
+        val finalSnapshot: ListeningStatsStore.PersistSnapshot? = synchronized(lock) {
+            pendingPreInitOps.clear()
+            if (!flushSync || !isLoaded) {
                 pendingSnapshot.set(null)
-                if (needsWrite) {
-                    val snapshot = store.captureSnapshot()
-                    store.markPersisted()
-                    ListeningStatsStore.serializeSnapshot(snapshot) to store.getAdStatsSnapshot()
-                } else {
-                    null
-                }
+                return@synchronized null
+            }
+            store.flush()
+            val hasUnpersistedSnapshot = persistedVersion.get() < latestVersion.get() ||
+                pendingSnapshot.get() != null
+            val needsWrite = store.isDirty || hasUnpersistedSnapshot
+            pendingSnapshot.set(null)
+            if (needsWrite) {
+                store.captureSnapshot().also { store.markPersisted() }
             } else {
-                pendingSnapshot.set(null)
                 null
             }
         }
-        if (shutdownWrite != null) {
-            val (payloadToWrite, adSnapshot) = shutdownWrite
-            synchronized(prefsWriteLock) {
-                statsPrefs.edit()
-                    .putString(KEY_STATS_PAYLOAD, payloadToWrite)
-                    .apply()
-                legacyPrefs.edit()
-                    .putInt(KEY_LEGACY_ADS_SKIPPED, adSnapshot.totalAdsSkipped)
-                    .putInt(KEY_LEGACY_AD_SECONDS, adSnapshot.totalAdSecondsSaved)
-                    .apply()
-                persistedVersion.set(latestVersion.get())
+        if (finalSnapshot != null) {
+            val done = CountDownLatch(1)
+            persistScope.launch(NonCancellable) {
+                try {
+                    persistMutex.withLock {
+                        repository.saveSnapshot(finalSnapshot)
+                        persistedVersion.set(latestVersion.get())
+                    }
+                } catch (_: Throwable) {
+                } finally {
+                    done.countDown()
+                }
+            }
+            try {
+                done.await(SHUTDOWN_FLUSH_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
             }
         }
+        persistScope.cancel()
     }
 
-    @Volatile
-    private var currentOfflineFallbackTitle: String? = null
-
     fun updateOfflineTrackTitle(rawTitle: String) {
-        currentOfflineFallbackTitle = rawTitle.takeIf { it.isNotBlank() }
+        updateOfflineTrackMetadata(rawTitle = rawTitle, rawArtist = "", videoId = "")
+    }
+
+    private fun mutateOrEnqueue(block: () -> (() -> Unit)?): (() -> Unit)? {
+        synchronized(lock) {
+            if (isLoaded) {
+                val callback = block()
+                persistIfDirtyLocked()
+                return callback
+            }
+            if (!isShutDown.get()) {
+                pendingPreInitOps.add(block)
+            }
+            return null
+        }
     }
 
     private fun notifyAutoDownloadCandidate(
@@ -275,53 +392,43 @@ class ListeningStatsManager(context: Context) {
     }
 
     private fun persistIfDirtyLocked() {
-        if (!store.isDirty || isShutDown.get()) return
+        if (!isLoaded || !store.isDirty || isShutDown.get()) return
         val snapshot = store.captureSnapshot()
         store.markPersisted()
         val version = latestVersion.incrementAndGet()
         pendingSnapshot.set(VersionedSnapshot(version, snapshot))
+        schedulePersistIfNeeded()
+    }
+
+    private fun schedulePersistIfNeeded() {
+        if (isShutDown.get()) return
         if (persistScheduled.compareAndSet(false, true)) {
-            enqueuePersistTask {
-                drainPendingSnapshots()
+            persistScope.launch {
+                try {
+                    persistMutex.withLock {
+                        drainPendingSnapshotsLocked()
+                    }
+                } finally {
+                    persistScheduled.set(false)
+                    if (!isShutDown.get() && pendingSnapshot.get() != null) {
+                        schedulePersistIfNeeded()
+                    }
+                }
             }
         }
     }
 
-    private fun enqueuePersistTask(block: () -> Unit) {
-        if (isShutDown.get()) return
-        try {
-            persistExecutor.execute(block)
-        } catch (_: RejectedExecutionException) {}
-    }
-
-    private fun drainPendingSnapshots() {
-        try {
-            while (!isShutDown.get()) {
-                val item = pendingSnapshot.getAndSet(null) ?: break
-                val payload = ListeningStatsStore.serializeSnapshot(item.snapshot)
-                synchronized(prefsWriteLock) {
-                    if (isShutDown.get()) return
-                    statsPrefs.edit()
-                        .putString(KEY_STATS_PAYLOAD, payload)
-                        .apply()
-                    persistedVersion.set(item.version)
-                }
-            }
-        } finally {
-            persistScheduled.set(false)
-            if (!isShutDown.get() && pendingSnapshot.get() != null && persistScheduled.compareAndSet(false, true)) {
-                enqueuePersistTask {
-                    drainPendingSnapshots()
-                }
-            }
+    private suspend fun drainPendingSnapshotsLocked() {
+        while (!isShutDown.get()) {
+            val item = pendingSnapshot.getAndSet(null) ?: break
+            repository.saveSnapshot(item.snapshot)
+            persistedVersion.set(item.version)
         }
     }
 
     companion object {
         private const val STATS_PREFS_NAME = "ytm_listening_stats"
         private const val LEGACY_PREFS_NAME = "ytm_prefs"
-        private const val KEY_STATS_PAYLOAD = "stats_payload_v1"
-        private const val KEY_LEGACY_ADS_SKIPPED = "total_ads_skipped"
-        private const val KEY_LEGACY_AD_SECONDS = "total_ad_seconds_saved"
+        private const val SHUTDOWN_FLUSH_TIMEOUT_MS = 500L
     }
 }

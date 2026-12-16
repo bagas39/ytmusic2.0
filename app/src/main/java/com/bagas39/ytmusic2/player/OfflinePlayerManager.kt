@@ -135,6 +135,16 @@ class OfflinePlayerManager(
         return repeatMode
     }
 
+    fun restorePlaybackModes(shuffle: Boolean, repeat: RepeatMode) {
+        val shuffleChanged = isShuffle != shuffle
+        isShuffle = shuffle
+        repeatMode = repeat
+        if (shuffleChanged && originalPlaylist.isNotEmpty()) {
+            syncPlaylistOrder(preserveCurrentSong = true)
+        }
+        onModesChanged?.invoke(isShuffle, repeatMode)
+    }
+
     private fun syncPlaylistOrder(preserveCurrentSong: Boolean) {
         val currentFile = currentSong
         if (isShuffle) {

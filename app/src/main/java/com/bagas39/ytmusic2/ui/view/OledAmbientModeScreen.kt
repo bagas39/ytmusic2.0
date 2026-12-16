@@ -132,9 +132,6 @@ private object AmbientPalette {
     val FocusRing = YtmPalette.FocusRing
 }
 
-private const val PREF_AMBIENT_CAR_MODE = "ambient_car_mode"
-private const val PREF_AMBIENT_MOTION_ENABLED = "ambient_motion_enabled"
-
 @Composable
 fun OledAmbientModeOverlay(
     visible: Boolean,
@@ -152,21 +149,16 @@ fun OledAmbientModeOverlay(
     onNext: () -> Unit,
     onSeekTo: (Long) -> Unit,
     onRetryLyrics: () -> Unit,
+    isCarMode: Boolean = false,
+    isMotionEnabled: Boolean = true,
+    onToggleCarMode: () -> Unit = {},
+    onToggleMotion: () -> Unit = {},
     clockProvider: () -> Pair<String, String> = ::formatClockAndDate
 ) {
     if (!visible) return
 
     val context = LocalContext.current
     val isTvMode = rememberIsAndroidTv()
-    val prefs = remember(context) {
-        context.getSharedPreferences("ytm_prefs", Context.MODE_PRIVATE)
-    }
-    var isCarMode by remember {
-        mutableStateOf(prefs.getBoolean(PREF_AMBIENT_CAR_MODE, false))
-    }
-    var isMotionEnabled by remember {
-        mutableStateOf(prefs.getBoolean(PREF_AMBIENT_MOTION_ENABLED, true))
-    }
     val systemReducedMotion = remember(context) {
         try {
             Settings.Global.getFloat(
@@ -335,16 +327,8 @@ fun OledAmbientModeOverlay(
         }
     }
 
-    val toggleCarMode: () -> Unit = {
-        val next = !isCarMode
-        isCarMode = next
-        prefs.edit().putBoolean(PREF_AMBIENT_CAR_MODE, next).apply()
-    }
-    val toggleMotion: () -> Unit = {
-        val next = !isMotionEnabled
-        isMotionEnabled = next
-        prefs.edit().putBoolean(PREF_AMBIENT_MOTION_ENABLED, next).apply()
-    }
+    val toggleCarMode: () -> Unit = onToggleCarMode
+    val toggleMotion: () -> Unit = onToggleMotion
 
     Surface(
             modifier = Modifier

@@ -285,4 +285,16 @@ class PlayerUiStateStoreTest {
         store.updateAudioFxState(AudioFxState(speedPreset = SpeedPreset.NIGHTCORE))
         assertTrue(store.state.hasActiveMenuSettings)
     }
+
+    @Test
+    fun ambientSettings_updateCarModeAndMotionEnabled() {
+        val store = PlayerUiStateStore()
+        assertFalse(store.state.ambientCarMode)
+        assertTrue(store.state.ambientMotionEnabled)
+
+        store.setAmbientCarMode(true)
+        store.setAmbientMotionEnabled(false)
+        assertTrue(store.state.ambientCarMode)
+        assertFalse(store.state.ambientMotionEnabled)
+    }
 }

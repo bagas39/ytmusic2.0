@@ -192,6 +192,8 @@ class SongDownloader(
     @Volatile
     var audioQuality: AudioQuality = AudioQuality.AUTO
 
+    var onAudioDownloaded: (suspend (videoId: String, title: String, artist: String, file: File) -> Unit)? = null
+
     val queueSize: Int
         get() = queue.size
 
@@ -551,6 +553,11 @@ class SongDownloader(
                     } catch (_: Exception) {}
 
                     val resolvedTitle = task.title.ifBlank { downloadedAudio?.nameWithoutExtension.orEmpty() }
+                    if (downloadedAudio != null) {
+                        try {
+                            onAudioDownloaded?.invoke(task.videoId, resolvedTitle, task.artist, downloadedAudio)
+                        } catch (_: Exception) {}
+                    }
                     try {
                         LyricsRepository.downloadAndSaveLrcForOfflineSong(
                             title = resolvedTitle,

@@ -1,6 +1,5 @@
 package com.bagas39.ytmusic2.audiofx
 
-import android.content.Context
 import android.media.MediaPlayer
 import android.media.audiofx.BassBoost
 import android.media.audiofx.Equalizer
@@ -13,13 +12,14 @@ import java.lang.ref.WeakReference
 import java.util.Locale
 
 class AudioFxManager(
-    private val context: Context,
-    private val webView: WebView
+    private val webView: WebView,
+    initialState: AudioFxState = AudioFxState(),
+    private val onPersistState: ((AudioFxState) -> Unit)? = null
 ) {
 
     var onStateChanged: ((AudioFxState) -> Unit)? = null
 
-    var state: AudioFxState = loadPersistedState()
+    var state: AudioFxState = initialState.normalized()
         private set
 
     private var attachedSessionId: Int = -1
@@ -136,10 +136,19 @@ class AudioFxManager(
         detachOfflineEffects()
     }
 
+    fun restorePersistedState(fx: AudioFxState) {
+        val normalizedState = fx.normalized()
+        if (normalizedState == state) return
+        state = normalizedState
+        applyToAttachedMediaPlayer()
+        applyToWebView()
+        onStateChanged?.invoke(normalizedState)
+    }
+
     private fun updateState(newState: AudioFxState) {
         val normalizedState = newState.normalized()
         state = normalizedState
-        persistState(normalizedState)
+        onPersistState?.invoke(normalizedState)
         applyToAttachedMediaPlayer()
         applyToWebView()
         onStateChanged?.invoke(normalizedState)
@@ -286,49 +295,8 @@ class AudioFxManager(
         }
     }
 
-    private fun loadPersistedState(): AudioFxState {
-        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val speedPreset = SpeedPreset.fromName(prefs.getString(KEY_SPEED_PRESET, SpeedPreset.NORMAL.name))
-        val customSpeed = prefs.getFloat(KEY_CUSTOM_SPEED, speedPreset.speed)
-        val customPitch = prefs.getFloat(KEY_CUSTOM_PITCH, speedPreset.pitch)
-        val bassBoost = prefs.getInt(KEY_BASS_BOOST, 0)
-        val eqPreset = EqualizerPreset.fromName(prefs.getString(KEY_EQ_PRESET, EqualizerPreset.FLAT.name))
-        val customBands = AudioFxState.deserializeBandGains(prefs.getString(KEY_CUSTOM_EQ_BANDS, null))
-        val normalizer = prefs.getBoolean(KEY_VOLUME_NORMALIZER, false)
-        return AudioFxState(
-            speedPreset = speedPreset,
-            customSpeed = customSpeed.coerceIn(AudioFxState.MIN_SPEED, AudioFxState.MAX_SPEED),
-            customPitch = customPitch.coerceIn(AudioFxState.MIN_PITCH, AudioFxState.MAX_PITCH),
-            bassBoostStrength = bassBoost.coerceIn(0, AudioFxState.MAX_BASS_BOOST),
-            equalizerPreset = eqPreset,
-            customBandGainsDb = customBands,
-            volumeNormalizerEnabled = normalizer
-        ).normalized()
-    }
-
-    private fun persistState(fx: AudioFxState) {
-        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        prefs.edit()
-            .putString(KEY_SPEED_PRESET, fx.speedPreset.name)
-            .putFloat(KEY_CUSTOM_SPEED, fx.effectiveSpeed)
-            .putFloat(KEY_CUSTOM_PITCH, fx.effectivePitch)
-            .putInt(KEY_BASS_BOOST, fx.clampedBassBoost)
-            .putString(KEY_EQ_PRESET, fx.equalizerPreset.name)
-            .putString(KEY_CUSTOM_EQ_BANDS, AudioFxState.serializeBandGains(fx.customBandGainsDb))
-            .putBoolean(KEY_VOLUME_NORMALIZER, fx.volumeNormalizerEnabled)
-            .apply()
-    }
-
     companion object {
         private const val TAG = "AudioFxManager"
-        private const val PREFS_NAME = "ytm_prefs"
-        private const val KEY_SPEED_PRESET = "fx_speed_preset"
-        private const val KEY_CUSTOM_SPEED = "fx_custom_speed"
-        private const val KEY_CUSTOM_PITCH = "fx_custom_pitch"
-        private const val KEY_BASS_BOOST = "fx_bass_boost"
-        private const val KEY_EQ_PRESET = "fx_eq_preset"
-        private const val KEY_CUSTOM_EQ_BANDS = "fx_custom_eq_bands"
-        private const val KEY_VOLUME_NORMALIZER = "fx_volume_normalizer"
 
         internal fun buildWebAudioFxScript(current: AudioFxState): String {
             val gains = current.effectiveDspBandGainsDb
