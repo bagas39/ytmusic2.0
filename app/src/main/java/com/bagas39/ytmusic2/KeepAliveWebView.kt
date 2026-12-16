@@ -160,13 +160,21 @@ class KeepAliveWebView @JvmOverloads constructor(
         destroy()
     }
 
+    internal fun resolveEffectiveVisibility(visibility: Int): Int {
+        return if (allowVisibilitySuppression) visibility else View.VISIBLE
+    }
+
     override fun onWindowVisibilityChanged(visibility: Int) {
         // Paksa WebView selalu menerima status VISIBLE agar pemutaran tidak ditangguhkan
-        super.onWindowVisibilityChanged(if (allowVisibilitySuppression) visibility else View.VISIBLE)
+        super.onWindowVisibilityChanged(resolveEffectiveVisibility(visibility))
     }
 
     override fun dispatchWindowVisibilityChanged(visibility: Int) {
-        super.dispatchWindowVisibilityChanged(if (allowVisibilitySuppression) visibility else View.VISIBLE)
+        super.dispatchWindowVisibilityChanged(resolveEffectiveVisibility(visibility))
+    }
+
+    override fun onVisibilityChanged(changedView: View, visibility: Int) {
+        super.onVisibilityChanged(changedView, resolveEffectiveVisibility(visibility))
     }
 
     override fun onWindowFocusChanged(hasWindowFocus: Boolean) {

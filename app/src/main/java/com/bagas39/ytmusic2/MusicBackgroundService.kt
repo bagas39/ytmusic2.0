@@ -14,6 +14,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.media.AudioManager
 import android.media.MediaMetadataRetriever
+import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
@@ -25,6 +26,7 @@ import android.support.v4.media.session.MediaSessionCompat
 import android.support.v4.media.session.PlaybackStateCompat
 import androidx.core.app.NotificationCompat
 import androidx.media.session.MediaButtonReceiver
+import com.bagas39.ytmusic2.player.BackgroundLockController
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.InputStream
@@ -35,11 +37,14 @@ import java.util.concurrent.Executors
 class MusicBackgroundService : Service() {
 
     private var wakeLock: PowerManager.WakeLock? = null
+    private var wifiLock: WifiManager.WifiLock? = null
+    private lateinit var lockController: BackgroundLockController
     private lateinit var mediaSession: MediaSessionCompat
 
     private var currentTitle: String = "YouTube Music"
     private var currentArtist: String = "Memutar di latar belakang"
     private var isPlaying: Boolean = false
+    private var isForegroundStarted: Boolean = false
     @Volatile private var currentPlaybackSpeed: Float = 1.0f
     @Volatile private var isDestroyed: Boolean = false
     private var currentDurationMs: Long = 0L
@@ -51,6 +56,13 @@ class MusicBackgroundService : Service() {
     private var isNoisyReceiverRegistered: Boolean = false
     private val artworkExecutor = Executors.newSingleThreadExecutor()
     private val mainHandler = Handler(Looper.getMainLooper())
+    private var pendingLockReleaseRunnable: Runnable? = null
+
+    internal val isCpuWakeLockHeldForTest: Boolean
+        get() = wakeLock?.isHeld == true
+
+    internal val isWifiLockHeldForTest: Boolean
+        get() = wifiLock?.isHeld == true
 
     private val noisyAudioReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -58,7 +70,7 @@ class MusicBackgroundService : Service() {
                 controlCallback?.invoke(ACTION_PAUSE)
                 if (isPlaying) {
                     isPlaying = false
-                    releaseWakeLock()
+                    lockController.onExplicitPauseOrStop()
                     updateMediaSessionState()
                     refreshNotification()
                 }
@@ -86,12 +98,31 @@ class MusicBackgroundService : Service() {
         const val EXTRA_ARTWORK_SOURCE = "extra_artwork_source"
         const val EXTRA_PLAYBACK_SPEED = "extra_playback_speed"
 
+        @Volatile
+        var isRunning: Boolean = false
+            private set
+
         var controlCallback: ((String) -> Unit)? = null
         var seekCallback: ((Long) -> Unit)? = null
     }
 
     override fun onCreate() {
         super.onCreate()
+        isRunning = true
+        lockController = BackgroundLockController(
+            acquireLocks = ::acquirePlaybackLocks,
+            releaseLocks = ::releasePlaybackLocks,
+            scheduleRelease = { delayMs, action ->
+                cancelPendingLockRelease()
+                val task = Runnable {
+                    pendingLockReleaseRunnable = null
+                    action()
+                }
+                pendingLockReleaseRunnable = task
+                mainHandler.postDelayed(task, delayMs)
+            },
+            cancelScheduledRelease = ::cancelPendingLockRelease
+        )
         defaultArtworkBitmap = BitmapFactory.decodeResource(resources, R.mipmap.ic_launcher)?.let { sanitizeBitmap(it) }
         createNotificationChannel()
         initMediaSession()
@@ -121,7 +152,7 @@ class MusicBackgroundService : Service() {
 
                 override fun onPause() {
                     isPlaying = false
-                    releaseWakeLock()
+                    lockController.onExplicitPauseOrStop()
                     updateMediaSessionState()
                     refreshNotification()
                     controlCallback?.invoke(ACTION_PAUSE)
@@ -137,7 +168,7 @@ class MusicBackgroundService : Service() {
 
                 override fun onStop() {
                     isPlaying = false
-                    releaseWakeLock()
+                    lockController.onExplicitPauseOrStop()
                     updateMediaSessionState()
                     refreshNotification()
                     controlCallback?.invoke(ACTION_PAUSE)
@@ -162,12 +193,15 @@ class MusicBackgroundService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent == null || controlCallback == null) {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !isForegroundStarted) {
                 startForegroundSafely(buildNotification())
+            }
+            if (isForegroundStarted) {
                 @Suppress("DEPRECATION")
                 stopForeground(STOP_FOREGROUND_REMOVE)
+                isForegroundStarted = false
             }
-            releaseWakeLock()
+            lockController.onExplicitPauseOrStop()
             stopSelf()
             return START_NOT_STICKY
         }
@@ -183,7 +217,7 @@ class MusicBackgroundService : Service() {
             }
             ACTION_PAUSE -> {
                 isPlaying = false
-                releaseWakeLock()
+                lockController.onExplicitPauseOrStop()
                 updateMediaSessionState()
                 controlCallback?.invoke(ACTION_PAUSE)
             }
@@ -208,7 +242,7 @@ class MusicBackgroundService : Service() {
                 currentDurationMs = durationMs.coerceAtLeast(0L)
                 currentPositionMs = positionMs.coerceAtLeast(0L)
 
-                if (isPlaying) acquireWakeLock() else releaseWakeLock()
+                lockController.onPlaybackStateUpdated(isPlaying)
 
                 if (artworkSource != currentArtworkUrl) {
                     currentArtworkUrl = artworkSource
@@ -221,10 +255,14 @@ class MusicBackgroundService : Service() {
             }
         }
 
-        if (!startForegroundSafely(buildNotification())) {
-            releaseWakeLock()
-            stopSelf()
-            return START_NOT_STICKY
+        if (!isForegroundStarted) {
+            if (!startForegroundSafely(buildNotification())) {
+                lockController.onExplicitPauseOrStop()
+                stopSelf()
+                return START_NOT_STICKY
+            }
+        } else {
+            refreshNotification()
         }
         return START_NOT_STICKY
     }
@@ -240,6 +278,7 @@ class MusicBackgroundService : Service() {
             } else {
                 startForeground(NOTIFICATION_ID, notification)
             }
+            isForegroundStarted = true
             true
         } catch (_: Exception) {
             false
@@ -431,7 +470,12 @@ class MusicBackgroundService : Service() {
         manager.notify(NOTIFICATION_ID, buildNotification())
     }
 
-    private fun acquireWakeLock() {
+    private fun cancelPendingLockRelease() {
+        pendingLockReleaseRunnable?.let { mainHandler.removeCallbacks(it) }
+        pendingLockReleaseRunnable = null
+    }
+
+    private fun acquirePlaybackLocks() {
         if (isDestroyed) return
         val lock = wakeLock ?: (getSystemService(Context.POWER_SERVICE) as PowerManager).newWakeLock(
             PowerManager.PARTIAL_WAKE_LOCK,
@@ -442,12 +486,30 @@ class MusicBackgroundService : Service() {
         try {
             lock.acquire(4 * 60 * 60 * 1000L)
         } catch (_: Exception) {}
+
+        val wLock = wifiLock ?: run {
+            val wm = applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+            @Suppress("DEPRECATION")
+            wm?.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "YTMusic2::WifiLock")?.apply {
+                setReferenceCounted(false)
+            }?.also { wifiLock = it }
+        }
+        try {
+            if (wLock != null && !wLock.isHeld) {
+                wLock.acquire()
+            }
+        } catch (_: Exception) {}
     }
 
-    private fun releaseWakeLock() {
+    private fun releasePlaybackLocks() {
         try {
             if (wakeLock?.isHeld == true) {
                 wakeLock?.release()
+            }
+        } catch (_: Exception) {}
+        try {
+            if (wifiLock?.isHeld == true) {
+                wifiLock?.release()
             }
         } catch (_: Exception) {}
     }
@@ -550,6 +612,9 @@ class MusicBackgroundService : Service() {
 
     override fun onDestroy() {
         isDestroyed = true
+        isRunning = false
+        isForegroundStarted = false
+        cancelPendingLockRelease()
         mainHandler.removeCallbacksAndMessages(null)
         unregisterNoisyReceiver()
         artworkExecutor.shutdownNow()
@@ -557,7 +622,11 @@ class MusicBackgroundService : Service() {
             mediaSession.isActive = false
             mediaSession.release()
         }
-        releaseWakeLock()
+        if (::lockController.isInitialized) {
+            lockController.onExplicitPauseOrStop()
+        } else {
+            releasePlaybackLocks()
+        }
         super.onDestroy()
     }
 

@@ -1,6 +1,7 @@
 package com.bagas39.ytmusic2.webview
 
 import android.annotation.SuppressLint
+import android.os.Build
 import android.os.Looper
 import android.util.Log
 import android.webkit.ConsoleMessage
@@ -31,6 +32,12 @@ class YtmWebManager(private val webView: KeepAliveWebView) {
     private var earlyInjectedUrl: String? = null
 
     var isDataSaverEnabled: Boolean = false
+        private set
+
+    internal var appliedRendererPriority: Int = -1
+        private set
+
+    internal var appliedRendererWaivedWhenNotVisible: Boolean = true
         private set
 
     fun setDataSaverEnabled(enabled: Boolean) {
@@ -106,6 +113,15 @@ class YtmWebManager(private val webView: KeepAliveWebView) {
         settings.domStorageEnabled = true
         settings.databaseEnabled = true
         settings.mediaPlaybackRequiresUserGesture = false
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            webView.setRendererPriorityPolicy(
+                WebView.RENDERER_PRIORITY_IMPORTANT,
+                false
+            )
+            appliedRendererPriority = WebView.RENDERER_PRIORITY_IMPORTANT
+            appliedRendererWaivedWhenNotVisible = false
+        }
 
         val defaultUa = settings.userAgentString
         val cleanUa = if (!defaultUa.contains("Mobile")) {

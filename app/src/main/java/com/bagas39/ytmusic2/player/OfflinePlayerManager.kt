@@ -1,6 +1,8 @@
 package com.bagas39.ytmusic2.player
 
+import android.content.Context
 import android.media.MediaPlayer
+import android.os.PowerManager
 import android.util.Log
 import com.bagas39.ytmusic2.BuildConfig
 import com.bagas39.ytmusic2.util.FileUtils
@@ -19,7 +21,8 @@ import kotlinx.coroutines.withContext
 
 class OfflinePlayerManager(
     private val mainDispatcher: CoroutineDispatcher = Dispatchers.Main.immediate,
-    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val appContext: Context? = null
 ) {
 
     var onTrackPrepared: ((file: File, index: Int, total: Int, durationMs: Int) -> Unit)? = null
@@ -227,6 +230,11 @@ class OfflinePlayerManager(
 
         try {
             val mpInstance = MediaPlayer()
+            appContext?.let { ctx ->
+                try {
+                    mpInstance.setWakeMode(ctx, PowerManager.PARTIAL_WAKE_LOCK)
+                } catch (_: Exception) {}
+            }
             mediaPlayer = mpInstance
             mpInstance.apply {
                 setDataSource(file.absolutePath)

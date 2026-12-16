@@ -269,8 +269,16 @@ class AppCoordinator(private val activity: AppCompatActivity) {
 
         val serviceIntent = Intent(activity, MusicBackgroundService::class.java)
         try {
-            ContextCompat.startForegroundService(activity, serviceIntent)
-        } catch (_: Exception) {}
+            if (MusicBackgroundService.isRunning) {
+                activity.startService(serviceIntent)
+            } else {
+                ContextCompat.startForegroundService(activity, serviceIntent)
+            }
+        } catch (_: Exception) {
+            try {
+                ContextCompat.startForegroundService(activity, serviceIntent)
+            } catch (_: Exception) {}
+        }
     }
 
     private fun initModules(initialDataSaver: Boolean, initialQuality: AudioQuality) {
@@ -569,7 +577,9 @@ class AppCoordinator(private val activity: AppCompatActivity) {
             }
         }
 
-        offlinePlayer = OfflinePlayerManager().apply {
+        offlinePlayer = OfflinePlayerManager(
+            appContext = activity.applicationContext
+        ).apply {
             canStartPlayback = { playbackSession.canStartOfflinePlayback() }
             onMediaPlayerPrepared = { mp ->
                 activeOfflineMediaPlayerRef = WeakReference(mp)
@@ -1121,8 +1131,16 @@ class AppCoordinator(private val activity: AppCompatActivity) {
             putExtra(MusicBackgroundService.EXTRA_PLAYBACK_SPEED, payload.playbackSpeed)
         }
         try {
-            ContextCompat.startForegroundService(activity, serviceIntent)
-        } catch (_: Exception) {}
+            if (MusicBackgroundService.isRunning) {
+                activity.startService(serviceIntent)
+            } else {
+                ContextCompat.startForegroundService(activity, serviceIntent)
+            }
+        } catch (_: Exception) {
+            try {
+                ContextCompat.startForegroundService(activity, serviceIntent)
+            } catch (_: Exception) {}
+        }
     }
 
     private fun isCallAudioActive(): Boolean {
