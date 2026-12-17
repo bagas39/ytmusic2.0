@@ -36,6 +36,7 @@ import com.bagas39.ytmusic2.lyrics.LyricsSurfacePort
 import com.bagas39.ytmusic2.lyrics.LyricsTrackContext
 import com.bagas39.ytmusic2.lyrics.LyricsTrackMetaPayload
 import com.bagas39.ytmusic2.lyrics.SyncedLyricsSession
+import com.bagas39.ytmusic2.network.YtmNetworkClient
 import com.bagas39.ytmusic2.player.AudioFocusChange
 import com.bagas39.ytmusic2.player.AudioQuality
 import com.bagas39.ytmusic2.player.OfflinePlaybackPort
@@ -175,6 +176,7 @@ class AppCoordinator(private val activity: AppCompatActivity) {
         dialogManager = AppDialogManager(activity)
 
         appPreferences = AppPreferencesStoreProvider.get(activity)
+        YtmNetworkClient.init(activity)
         statsRepository = ListeningStatsRoomRepository(YtmDatabase.getInstance(activity))
         offlineTrackMetadataResolver = OfflineTrackMetadataResolver(statsRepository)
 
@@ -1411,6 +1413,7 @@ class AppCoordinator(private val activity: AppCompatActivity) {
         if (::syncedLyricsSession.isInitialized) {
             syncedLyricsSession.destroy()
         }
+        LyricsRepository.cancelActiveRequests()
         if (::offlineLibraryWorkflow.isInitialized) {
             offlineLibraryWorkflow.destroy()
         }

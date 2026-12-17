@@ -13,7 +13,6 @@ import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.media.AudioManager
-import android.media.MediaMetadataRetriever
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Handler
@@ -26,13 +25,15 @@ import android.support.v4.media.session.MediaSessionCompat
 import android.support.v4.media.session.PlaybackStateCompat
 import androidx.core.app.NotificationCompat
 import androidx.media.session.MediaButtonReceiver
+import com.bagas39.ytmusic2.artwork.SharedArtworkLoader
+import com.bagas39.ytmusic2.network.YtmNetworkClient
 import com.bagas39.ytmusic2.player.BackgroundLockController
-import java.io.ByteArrayOutputStream
-import java.io.IOException
-import java.io.InputStream
-import java.net.HttpURLConnection
-import java.net.URL
-import java.util.concurrent.Executors
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 
 class MusicBackgroundService : Service() {
 
@@ -54,8 +55,9 @@ class MusicBackgroundService : Service() {
     private var defaultArtworkBitmap: Bitmap? = null
 
     private var isNoisyReceiverRegistered: Boolean = false
-    private val artworkExecutor = Executors.newSingleThreadExecutor()
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var artworkLoadJob: Job? = null
     private var pendingLockReleaseRunnable: Runnable? = null
 
     internal val isCpuWakeLockHeldForTest: Boolean
@@ -81,7 +83,6 @@ class MusicBackgroundService : Service() {
     companion object {
         const val CHANNEL_ID = "ytm_playback_channel"
         const val NOTIFICATION_ID = 101
-        private const val MAX_ARTWORK_BYTES = 4 * 1024 * 1024
 
         const val ACTION_PREV = "com.bagas39.ytmusic2.ACTION_PREV"
         const val ACTION_PLAY = "com.bagas39.ytmusic2.ACTION_PLAY"
@@ -109,6 +110,7 @@ class MusicBackgroundService : Service() {
     override fun onCreate() {
         super.onCreate()
         isRunning = true
+        YtmNetworkClient.init(applicationContext)
         lockController = BackgroundLockController(
             acquireLocks = ::acquirePlaybackLocks,
             releaseLocks = ::releasePlaybackLocks,
@@ -123,7 +125,8 @@ class MusicBackgroundService : Service() {
             },
             cancelScheduledRelease = ::cancelPendingLockRelease
         )
-        defaultArtworkBitmap = BitmapFactory.decodeResource(resources, R.mipmap.ic_launcher)?.let { sanitizeBitmap(it) }
+        defaultArtworkBitmap = BitmapFactory.decodeResource(resources, R.mipmap.ic_launcher)
+            ?.let { SharedArtworkLoader.toBoundedSoftwareBitmap(it, SharedArtworkLoader.NOTIFICATION_MAX_DIM_PX) }
         createNotificationChannel()
         initMediaSession()
         registerNoisyReceiver()
@@ -185,11 +188,6 @@ class MusicBackgroundService : Service() {
         }
         updateMediaSessionState()
     }
-
-    private data class ArtworkFetchResult(
-        val bitmap: Bitmap?,
-        val isTransientFailure: Boolean
-    )
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent == null || controlCallback == null) {
@@ -330,6 +328,7 @@ class MusicBackgroundService : Service() {
     }
 
     private fun loadArtworkAsync(source: String) {
+        artworkLoadJob?.cancel()
         if (source.isBlank()) {
             currentArtworkBitmap = null
             updateMediaSessionState()
@@ -337,131 +336,26 @@ class MusicBackgroundService : Service() {
             return
         }
 
-        artworkExecutor.execute {
-            if (isDestroyed) return@execute
-
-            val fetchResult: ArtworkFetchResult = try {
-                if (source.startsWith("http://") || source.startsWith("https://")) {
-                    val conn = (URL(source).openConnection() as HttpURLConnection).apply {
-                        connectTimeout = 5000
-                        readTimeout = 5000
-                        doInput = true
-                        connect()
-                    }
-                    try {
-                        val code = conn.responseCode
-                        if (code !in 200..299) {
-                            ArtworkFetchResult(null, isTransientFailure = code >= 500 || code == 429)
-                        } else {
-                            val bytes = conn.inputStream.use { readStreamBounded(it, MAX_ARTWORK_BYTES) }
-                            val decoded = bytes?.let { decodeSampledBitmap(it, 512) }
-                            ArtworkFetchResult(decoded, isTransientFailure = false)
-                        }
-                    } finally {
-                        conn.disconnect()
+        artworkLoadJob = serviceScope.launch {
+            val fetchResult = SharedArtworkLoader.loadNotificationArtwork(
+                context = applicationContext,
+                source = source
+            )
+            if (isDestroyed) return@launch
+            if (source == currentArtworkUrl) {
+                val bitmap = fetchResult.bitmap
+                if (bitmap == null) {
+                    currentArtworkBitmap = null
+                    if (fetchResult.isTransientFailure) {
+                        currentArtworkUrl = ""
                     }
                 } else {
-                    val retriever = MediaMetadataRetriever()
-                    try {
-                        retriever.setDataSource(source)
-                        val embedded = retriever.embeddedPicture
-                        val decoded = if (embedded != null) decodeSampledBitmap(embedded, 512) else null
-                        ArtworkFetchResult(decoded, isTransientFailure = false)
-                    } finally {
-                        try {
-                            retriever.release()
-                        } catch (_: Exception) {}
-                    }
+                    currentArtworkBitmap = bitmap
                 }
-            } catch (_: IOException) {
-                ArtworkFetchResult(null, isTransientFailure = true)
-            } catch (_: Exception) {
-                ArtworkFetchResult(null, isTransientFailure = false)
-            }
-
-            val sanitized = fetchResult.bitmap?.let { sanitizeBitmap(it) }
-
-            mainHandler.post {
-                if (isDestroyed) {
-                    if (sanitized != null && !sanitized.isRecycled) sanitized.recycle()
-                    return@post
-                }
-                if (source == currentArtworkUrl) {
-                    if (sanitized == null) {
-                        currentArtworkBitmap = null
-                        if (fetchResult.isTransientFailure) {
-                            currentArtworkUrl = ""
-                        }
-                    } else {
-                        currentArtworkBitmap = sanitized
-                    }
-                    updateMediaSessionState()
-                    refreshNotification()
-                } else if (sanitized != null && !sanitized.isRecycled) {
-                    sanitized.recycle()
-                }
+                updateMediaSessionState()
+                refreshNotification()
             }
         }
-    }
-
-    private fun readStreamBounded(input: InputStream, maxBytes: Int): ByteArray? {
-        val out = ByteArrayOutputStream()
-        val buf = ByteArray(8192)
-        var total = 0
-        while (true) {
-            val read = input.read(buf)
-            if (read < 0) break
-            total += read
-            if (total > maxBytes) return null
-            out.write(buf, 0, read)
-        }
-        return out.toByteArray()
-    }
-
-    private fun decodeSampledBitmap(bytes: ByteArray, maxDim: Int): Bitmap? {
-        val boundsOpts = BitmapFactory.Options().apply {
-            inJustDecodeBounds = true
-        }
-        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, boundsOpts)
-        val rawW = boundsOpts.outWidth
-        val rawH = boundsOpts.outHeight
-        if (rawW <= 0 || rawH <= 0) return null
-
-        var sampleSize = 1
-        while ((rawW / sampleSize) > maxDim * 2 || (rawH / sampleSize) > maxDim * 2) {
-            sampleSize *= 2
-        }
-
-        val decodeOpts = BitmapFactory.Options().apply {
-            inSampleSize = sampleSize
-        }
-        return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOpts)
-    }
-
-    private fun sanitizeBitmap(raw: Bitmap): Bitmap {
-        val maxDim = 512
-        val w = raw.width
-        val h = raw.height
-        if (w <= maxDim && h <= maxDim && raw.config == Bitmap.Config.ARGB_8888) {
-            return raw
-        }
-        val scale = if (w > maxDim || h > maxDim) {
-            maxDim.toFloat() / maxOf(w, h)
-        } else {
-            1.0f
-        }
-        val targetW = (w * scale).toInt().coerceAtLeast(1)
-        val targetH = (h * scale).toInt().coerceAtLeast(1)
-        val clean = Bitmap.createBitmap(targetW, targetH, Bitmap.Config.ARGB_8888)
-        val canvas = android.graphics.Canvas(clean)
-        val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG or android.graphics.Paint.FILTER_BITMAP_FLAG)
-        val srcRect = android.graphics.Rect(0, 0, w, h)
-        val dstRect = android.graphics.Rect(0, 0, targetW, targetH)
-        canvas.drawBitmap(raw, srcRect, dstRect, paint)
-        if (!raw.isRecycled) {
-            raw.recycle()
-        }
-        return clean
     }
 
     private fun refreshNotification() {
@@ -614,10 +508,12 @@ class MusicBackgroundService : Service() {
         isDestroyed = true
         isRunning = false
         isForegroundStarted = false
+        artworkLoadJob?.cancel()
+        artworkLoadJob = null
+        serviceScope.cancel()
         cancelPendingLockRelease()
         mainHandler.removeCallbacksAndMessages(null)
         unregisterNoisyReceiver()
-        artworkExecutor.shutdownNow()
         if (::mediaSession.isInitialized) {
             mediaSession.isActive = false
             mediaSession.release()

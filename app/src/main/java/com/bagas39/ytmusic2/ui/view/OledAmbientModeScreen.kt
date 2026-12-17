@@ -218,15 +218,14 @@ fun OledAmbientModeOverlay(
         }
     }
 
-    var activeArtworkSource by remember { mutableStateOf(artworkSource) }
-    activeArtworkSource = artworkSource
     var artworkState by remember { mutableStateOf<AmbientArtworkState>(AmbientArtworkState.Empty) }
     LaunchedEffect(artworkSource) {
-        val requestedSource = artworkSource
-        AmbientArtworkLoader.load(requestedSource) { state ->
-            if (requestedSource == activeArtworkSource) {
-                artworkState = state
-            }
+        val trimmed = artworkSource.trim()
+        if (trimmed.isBlank()) {
+            artworkState = AmbientArtworkState.Empty
+        } else {
+            artworkState = AmbientArtworkState.Loading
+            artworkState = AmbientArtworkLoader.load(context, trimmed)
         }
     }
 

@@ -1,60 +1,492 @@
 package com.bagas39.ytmusic2.lyrics
 
+import android.content.Context
 import android.media.MediaMetadataRetriever
-import android.os.Handler
-import android.os.Looper
-import android.util.Base64
+import com.bagas39.ytmusic2.network.YtmNetworkClient
 import com.bagas39.ytmusic2.util.FileUtils
-import org.json.JSONArray
-import org.json.JSONObject
 import java.io.File
-import java.net.HttpURLConnection
-import java.net.URL
-import java.net.URLEncoder
-import java.util.concurrent.ExecutorService
-import java.util.concurrent.Executors
-import java.util.concurrent.atomic.AtomicInteger
+import kotlin.coroutines.cancellation.CancellationException
 import kotlin.math.abs
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancelChildren
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.SerializationException
+import kotlinx.serialization.json.Json
+import okhttp3.CacheControl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okio.ByteString.Companion.decodeBase64
+
+internal data class ScoredLyricsCandidate(
+    val score: Int,
+    val result: LyricsResult
+)
+
+/**
+ * Remote lyrics client backed by shared OkHttp timeouts/cache/cancellation and
+ * strongly typed `kotlinx.serialization` DTO models across LRCLIB, NetEase, KuGou, and Lyrics.ovh.
+ */
+internal class LyricsRemoteClient(
+    private val httpClientProvider: () -> OkHttpClient = { YtmNetworkClient.lyricsHttpClient() },
+    private val endpoints: LyricsEndpoints = LyricsEndpoints(),
+    private val json: Json = YtmNetworkClient.json
+) {
+
+    suspend fun fetchLyricsWithFallbacks(
+        cleanTitle: String,
+        cleanArtist: String,
+        durationMs: Long,
+        bypassHttpCache: Boolean = false
+    ): LyricsResult? {
+        val titleVariants = LyricsMatcher.extractTitleSearchVariants(cleanTitle)
+        if (titleVariants.isEmpty()) return null
+
+        var plainFallback: LyricsResult? = null
+        val syncedCapableFetchers: List<suspend (String, String, Long, Boolean) -> ScoredLyricsCandidate?> = listOf(
+            ::fetchFromLrclib,
+            ::fetchFromNetease,
+            ::fetchFromKugou
+        )
+        for (fetcher in syncedCapableFetchers) {
+            val primary = fetcher(titleVariants.first(), cleanArtist, durationMs, bypassHttpCache)
+            if (primary != null) {
+                if (primary.result.isSynced) return primary.result
+                if (plainFallback == null) plainFallback = primary.result
+            }
+            if (titleVariants.size > 1) {
+                var bestSegment: ScoredLyricsCandidate? = null
+                for (segment in titleVariants.drop(1)) {
+                    val candidate = fetcher(segment, cleanArtist, durationMs, bypassHttpCache) ?: continue
+                    if (candidate.result.isSynced) {
+                        if (bestSegment == null || candidate.score > bestSegment.score) {
+                            bestSegment = candidate
+                        }
+                    } else if (plainFallback == null) {
+                        plainFallback = candidate.result
+                    }
+                }
+                if (bestSegment != null) return bestSegment.result
+            }
+        }
+        if (plainFallback != null) return plainFallback
+        for (variant in titleVariants) {
+            val ovh = fetchFromLyricsOvh(variant, cleanArtist, bypassHttpCache)
+            if (ovh != null) return ovh
+        }
+        return null
+    }
+
+    private suspend fun fetchFromLrclib(
+        cleanTitle: String,
+        cleanArtist: String,
+        durationMs: Long,
+        bypassHttpCache: Boolean
+    ): ScoredLyricsCandidate? {
+        val query = listOf(cleanTitle, cleanArtist)
+            .filter { it.isNotBlank() }
+            .joinToString(" ")
+            .trim()
+        if (query.isEmpty()) return null
+
+        val primaryResults = requestLrclibSearch(query, bypassHttpCache)
+        val primaryBest = if (primaryResults.isNotEmpty()) {
+            selectBestLrclibCandidate(primaryResults, cleanTitle, cleanArtist, durationMs)
+        } else {
+            null
+        }
+        if (primaryBest != null) return primaryBest
+
+        if (cleanArtist.isNotBlank() && cleanTitle.isNotBlank()) {
+            val titleOnlyResults = requestLrclibSearch(cleanTitle, bypassHttpCache)
+            if (titleOnlyResults.isNotEmpty()) {
+                return selectBestLrclibCandidate(titleOnlyResults, cleanTitle, cleanArtist, durationMs)
+            }
+        }
+        return null
+    }
+
+    private suspend fun requestLrclibSearch(
+        query: String,
+        bypassHttpCache: Boolean
+    ): List<LrclibTrackDto> {
+        val url = endpoints.lrclibSearchUrl.toHttpUrlOrNull()
+            ?.newBuilder()
+            ?.addQueryParameter("q", query)
+            ?.build()
+            ?.toString()
+            ?: return emptyList()
+        val body = requestUrlText(url, bypassHttpCache = bypassHttpCache) ?: return emptyList()
+        return decodeJsonOrNull<List<LrclibTrackDto>>(body).orEmpty()
+    }
+
+    private suspend fun fetchFromNetease(
+        cleanTitle: String,
+        cleanArtist: String,
+        durationMs: Long,
+        bypassHttpCache: Boolean
+    ): ScoredLyricsCandidate? {
+        val primaryQuery = listOf(cleanTitle, cleanArtist)
+            .filter { it.isNotBlank() }
+            .joinToString(" ")
+            .trim()
+        if (primaryQuery.isEmpty()) return null
+
+        val neteaseHeaders = mapOf(
+            "Referer" to "https://music.163.com",
+            "User-Agent" to BROWSER_USER_AGENT
+        )
+
+        val pickNeteaseSong: (List<NeteaseSongDto>) -> Pair<NeteaseSongDto, Int>? = { songs ->
+            pickBestCandidate(songs, cleanTitle, cleanArtist, durationMs) { song ->
+                val songId = song.id ?: -1L
+                if (songId <= 0L) return@pickBestCandidate null
+                val trackName = song.name.orEmpty().trim()
+                val artistName = song.artists?.firstOrNull()?.name.orEmpty().trim()
+                Triple(trackName, artistName, (song.duration ?: -1.0) / 1000.0)
+            }
+        }
+
+        val primarySongs = requestNeteaseSearch(primaryQuery, neteaseHeaders, bypassHttpCache)
+        val primaryMatch = if (primarySongs.isNotEmpty()) pickNeteaseSong(primarySongs) else null
+        val bestMatch = primaryMatch ?: run {
+            if (cleanArtist.isNotBlank() && cleanTitle.isNotBlank()) {
+                val titleOnlySongs = requestNeteaseSearch(cleanTitle, neteaseHeaders, bypassHttpCache)
+                if (titleOnlySongs.isNotEmpty()) pickNeteaseSong(titleOnlySongs) else null
+            } else {
+                null
+            }
+        } ?: return null
+
+        val (bestSong, metaScore) = bestMatch
+        val bestSongId = bestSong.id ?: -1L
+        val bestTrackName = bestSong.name.orEmpty().trim().ifBlank { cleanTitle }
+        val bestArtistName = bestSong.artists?.firstOrNull()?.name.orEmpty().trim().ifBlank { cleanArtist }
+
+        val lyricUrl = endpoints.neteaseLyricUrl.toHttpUrlOrNull()
+            ?.newBuilder()
+            ?.addQueryParameter("id", bestSongId.toString())
+            ?.addQueryParameter("lv", "1")
+            ?.addQueryParameter("kv", "1")
+            ?.addQueryParameter("tv", "-1")
+            ?.build()
+            ?.toString()
+            ?: return null
+
+        val lyricBody = requestUrlText(lyricUrl, neteaseHeaders, bypassHttpCache) ?: return null
+        val parsedDto = decodeJsonOrNull<NeteaseLyricResponseDto>(lyricBody) ?: return null
+
+        val standardLrc = parsedDto.lrc?.lyric.orEmpty().trim()
+        val karaokeLrc = parsedDto.klyric?.lyric.orEmpty().trim()
+        val usableKaraokeLrc = karaokeLrc.takeIf { it.isNotEmpty() && !LyricsRepository.isNeteaseWordTimingMarkup(it) }.orEmpty()
+        val rawLrc = standardLrc.ifEmpty { usableKaraokeLrc }
+        if (rawLrc.isEmpty()) return null
+
+        val parsed = LyricsRepository.parseLrcToResult(rawLrc, bestTrackName, bestArtistName) ?: return null
+        return ScoredLyricsCandidate(score = (if (parsed.isSynced) 100 else 0) + metaScore, result = parsed)
+    }
+
+    private suspend fun requestNeteaseSearch(
+        query: String,
+        headers: Map<String, String>,
+        bypassHttpCache: Boolean
+    ): List<NeteaseSongDto> {
+        val url = endpoints.neteaseSearchUrl.toHttpUrlOrNull()
+            ?.newBuilder()
+            ?.addQueryParameter("s", query)
+            ?.addQueryParameter("type", "1")
+            ?.addQueryParameter("limit", "5")
+            ?.build()
+            ?.toString()
+            ?: return emptyList()
+        val body = requestUrlText(url, headers, bypassHttpCache) ?: return emptyList()
+        return decodeJsonOrNull<NeteaseSearchResponseDto>(body)?.result?.songs.orEmpty()
+    }
+
+    private suspend fun fetchFromKugou(
+        cleanTitle: String,
+        cleanArtist: String,
+        durationMs: Long,
+        bypassHttpCache: Boolean
+    ): ScoredLyricsCandidate? {
+        val query = listOf(cleanArtist, cleanTitle)
+            .filter { it.isNotBlank() }
+            .joinToString(" ")
+            .trim()
+        if (query.isEmpty()) return null
+
+        val durationCandidates = if (durationMs > 0L) requestKugouCandidates(query, durationMs, bypassHttpCache) else emptyList()
+        val candidates = if (durationCandidates.isNotEmpty()) {
+            durationCandidates
+        } else {
+            requestKugouCandidates(query, durationMs = null, bypassHttpCache = bypassHttpCache)
+        }
+        if (candidates.isEmpty()) return null
+
+        val bestMatch = pickBestCandidate(candidates, cleanTitle, cleanArtist, durationMs) { item ->
+            val id = item.id.orEmpty().trim()
+            val accessKey = item.accesskey.orEmpty().trim()
+            if (id.isEmpty() || accessKey.isEmpty()) return@pickBestCandidate null
+            val trackName = item.song.orEmpty().trim()
+            val artistName = item.singer.orEmpty().trim()
+            Triple(trackName, artistName, (item.duration ?: -1.0) / 1000.0)
+        } ?: return null
+
+        val (bestCandidate, metaScore) = bestMatch
+        val bestId = bestCandidate.id.orEmpty().trim()
+        val bestAccessKey = bestCandidate.accesskey.orEmpty().trim()
+        val bestTrackName = bestCandidate.song.orEmpty().trim().ifBlank { cleanTitle }
+        val bestArtistName = bestCandidate.singer.orEmpty().trim().ifBlank { cleanArtist }
+
+        val downloadUrl = endpoints.kugouDownloadUrl.toHttpUrlOrNull()
+            ?.newBuilder()
+            ?.addQueryParameter("ver", "1")
+            ?.addQueryParameter("client", "pc")
+            ?.addQueryParameter("id", bestId)
+            ?.addQueryParameter("accesskey", bestAccessKey)
+            ?.addQueryParameter("fmt", "lrc")
+            ?.addQueryParameter("charset", "utf8")
+            ?.build()
+            ?.toString()
+            ?: return null
+
+        val downloadBody = requestUrlText(downloadUrl, bypassHttpCache = bypassHttpCache) ?: return null
+        val base64Content = decodeJsonOrNull<KugouDownloadResponseDto>(downloadBody)?.content.orEmpty().trim()
+        if (base64Content.isEmpty()) return null
+
+        val decodedBytes = try {
+            base64Content.decodeBase64()
+        } catch (_: Throwable) {
+            null
+        } ?: return null
+        val rawLrc = decodedBytes.utf8().trim()
+        if (rawLrc.isEmpty()) return null
+
+        val parsed = LyricsRepository.parseLrcToResult(rawLrc, bestTrackName, bestArtistName) ?: return null
+        return ScoredLyricsCandidate(score = (if (parsed.isSynced) 100 else 0) + metaScore, result = parsed)
+    }
+
+    private suspend fun requestKugouCandidates(
+        query: String,
+        durationMs: Long?,
+        bypassHttpCache: Boolean
+    ): List<KugouCandidateDto> {
+        val url = endpoints.kugouSearchUrl.toHttpUrlOrNull()
+            ?.newBuilder()
+            ?.addQueryParameter("ver", "1")
+            ?.addQueryParameter("man", "yes")
+            ?.addQueryParameter("client", "pc")
+            ?.addQueryParameter("keyword", query)
+            ?.apply {
+                // Jangan kirim &duration=0 ke KuGou karena KuGou akan mengembalikan 0 kandidat
+                if (durationMs != null && durationMs > 0L) {
+                    addQueryParameter("duration", durationMs.toString())
+                }
+            }
+            ?.build()
+            ?.toString()
+            ?: return emptyList()
+        val body = requestUrlText(url, bypassHttpCache = bypassHttpCache) ?: return emptyList()
+        return decodeJsonOrNull<KugouSearchResponseDto>(body)?.candidates.orEmpty()
+    }
+
+    private suspend fun fetchFromLyricsOvh(
+        cleanTitle: String,
+        cleanArtist: String,
+        bypassHttpCache: Boolean
+    ): LyricsResult? {
+        if (cleanTitle.isBlank() || cleanArtist.isBlank()) return null
+        val url = endpoints.lyricsOvhBaseUrl.toHttpUrlOrNull()
+            ?.newBuilder()
+            ?.addPathSegment(cleanArtist.trim())
+            ?.addPathSegment(cleanTitle.trim())
+            ?.build()
+            ?.toString()
+            ?: return null
+        val body = requestUrlText(url, bypassHttpCache = bypassHttpCache) ?: return null
+        val rawLyrics = decodeJsonOrNull<LyricsOvhResponseDto>(body)?.lyrics.orEmpty()
+        val cleaned = OVH_HEADER_REGEX.replace(rawLyrics, "")
+            .replace("\r\n", "\n")
+            .trim()
+        if (cleaned.isEmpty()) return null
+        return LyricsRepository.parseLrcToResult(cleaned, cleanTitle, cleanArtist)
+    }
+
+    private suspend fun requestUrlText(
+        urlString: String,
+        headers: Map<String, String> = emptyMap(),
+        bypassHttpCache: Boolean = false
+    ): String? {
+        val requestBuilder = Request.Builder()
+            .url(urlString)
+            .get()
+            .header("User-Agent", USER_AGENT)
+            .header("Accept", "application/json")
+        if (bypassHttpCache) {
+            requestBuilder.cacheControl(CacheControl.FORCE_NETWORK)
+        }
+        headers.forEach { (key, value) ->
+            requestBuilder.header(key, value)
+        }
+        return YtmNetworkClient.executeTextRequest(
+            request = requestBuilder.build(),
+            client = httpClientProvider()
+        )
+    }
+
+    private inline fun <reified T> decodeJsonOrNull(raw: String): T? {
+        return try {
+            json.decodeFromString<T>(raw)
+        } catch (_: SerializationException) {
+            null
+        } catch (_: IllegalArgumentException) {
+            null
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    private fun selectBestLrclibCandidate(
+        items: List<LrclibTrackDto>,
+        targetTitle: String,
+        targetArtist: String,
+        durationMs: Long
+    ): ScoredLyricsCandidate? {
+        val normTargetTitle = LyricsMatcher.normalizeForMatch(targetTitle)
+        val normTargetArtist = LyricsMatcher.normalizeForMatch(targetArtist)
+        val targetDurationSec = if (durationMs > 0L) durationMs / 1000.0 else -1.0
+
+        var bestCandidate: ScoredLyricsCandidate? = null
+        for (item in items) {
+            val synced = item.syncedLyrics.orEmpty().trim()
+            val plain = item.plainLyrics.orEmpty().trim()
+            if (synced.isEmpty() && plain.isEmpty()) continue
+
+            val trackName = item.trackName.orEmpty().trim()
+            val artistName = item.artistName.orEmpty().trim()
+            val durationSec = item.duration ?: -1.0
+            val normTrack = LyricsMatcher.normalizeForMatch(trackName)
+            val normArtist = LyricsMatcher.normalizeForMatch(artistName)
+            val metaScore = LyricsMatcher.scoreCandidateMetadata(
+                normTrack = normTrack,
+                normArtist = normArtist,
+                candidateDurationSec = durationSec,
+                normTargetTitle = normTargetTitle,
+                normTargetArtist = normTargetArtist,
+                targetDurationSec = targetDurationSec
+            )
+            val artistMismatch = normTargetArtist.isNotEmpty() && !LyricsMatcher.artistsMatch(normArtist, normTargetArtist)
+            if (artistMismatch && normTrack != normTargetTitle) {
+                continue
+            }
+            val minMetaScore = if (artistMismatch) 70 else 20
+            if (!LyricsMatcher.shouldAcceptLrclibCandidate(normTrack, normTargetTitle, metaScore, minMetaScore)) {
+                continue
+            }
+
+            val parsedSelection = LyricsRepository.selectParsedLyrics(synced, plain) ?: continue
+            val (effectiveIsSynced, lines, rawLrc) = parsedSelection
+            val baseScore = (if (effectiveIsSynced) 100 else 0) + metaScore
+            val finalScore = baseScore + if (effectiveIsSynced) LyricsMatcher.scoreSyncedLineCadence(lines) else 0
+            if (bestCandidate == null || finalScore > bestCandidate.score) {
+                bestCandidate = ScoredLyricsCandidate(
+                    score = finalScore,
+                    result = LyricsResult(
+                        title = trackName.ifBlank { targetTitle },
+                        artist = artistName.ifBlank { targetArtist },
+                        isSynced = effectiveIsSynced,
+                        lines = lines,
+                        rawLrc = rawLrc
+                    )
+                )
+            }
+        }
+        return bestCandidate
+    }
+
+    private fun <T> pickBestCandidate(
+        items: List<T>,
+        cleanTitle: String,
+        cleanArtist: String,
+        durationMs: Long,
+        extractMeta: (T) -> Triple<String, String, Double>?
+    ): Pair<T, Int>? {
+        val normTargetTitle = LyricsMatcher.normalizeForMatch(cleanTitle)
+        val normTargetArtist = LyricsMatcher.normalizeForMatch(cleanArtist)
+        val targetDurationSec = if (durationMs > 0L) durationMs / 1000.0 else -1.0
+
+        var bestItem: T? = null
+        var bestScore = Int.MIN_VALUE
+
+        for (item in items) {
+            val (trackName, artistName, durationSec) = extractMeta(item) ?: continue
+            val normTrack = LyricsMatcher.normalizeForMatch(trackName)
+            val normArtist = LyricsMatcher.normalizeForMatch(artistName)
+
+            val score = LyricsMatcher.scoreCandidateMetadata(
+                normTrack = normTrack,
+                normArtist = normArtist,
+                candidateDurationSec = durationSec,
+                normTargetTitle = normTargetTitle,
+                normTargetArtist = normTargetArtist,
+                targetDurationSec = targetDurationSec
+            )
+            val artistMismatch = normTargetArtist.isNotEmpty() && !LyricsMatcher.artistsMatch(normArtist, normTargetArtist)
+            if (artistMismatch && normTrack != normTargetTitle) continue
+            val minMetaScore = if (artistMismatch) 70 else 20
+            if (!LyricsMatcher.shouldAcceptLrclibCandidate(normTrack, normTargetTitle, score, minMetaScore)) continue
+
+            if (score > bestScore) {
+                bestScore = score
+                bestItem = item
+            }
+        }
+        return bestItem?.let { it to bestScore }
+    }
+
+    companion object {
+        private const val USER_AGENT = "ytmusic2.0/1.3.4 (https://github.com/bagas39/ytmusic2.0)"
+        private const val BROWSER_USER_AGENT =
+            "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36"
+        private val OVH_HEADER_REGEX = Regex("""^Paroles de la chanson [^\r\n]+[\r\n]+""", RegexOption.IGNORE_CASE)
+    }
+}
 
 object LyricsRepository {
 
-    private const val LRCLIB_SEARCH_URL = "https://lrclib.net/api/search"
-    private const val NETEASE_SEARCH_URL = "https://music.163.com/api/search/get"
-    private const val NETEASE_LYRIC_URL = "https://music.163.com/api/song/lyric"
-    private const val KUGOU_SEARCH_URL = "https://lyrics.kugou.com/search"
-    private const val KUGOU_DOWNLOAD_URL = "https://lyrics.kugou.com/download"
-    private const val LYRICS_OVH_BASE_URL = "https://api.lyrics.ovh/v1"
-    private const val USER_AGENT = "ytmusic2.0/1.3.4 (https://github.com/bagas39/ytmusic2.0)"
-    private const val BROWSER_USER_AGENT =
-        "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36"
-    private const val CONNECT_TIMEOUT_MS = 8000
-    private const val READ_TIMEOUT_MS = 8000
     private const val DURATION_REVALIDATE_TOLERANCE_MS = 2500L
     private const val MEMORY_CACHE_MAX_ENTRIES = 20
 
-    private val mainHandler: Handler by lazy { Handler(Looper.getMainLooper()) }
+    private val fetchLock = Any()
+    private val fetchScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var activeAsyncJob: Job? = null
+    private val remoteClient = LyricsRemoteClient()
+
     private val memoryCache = object : LinkedHashMap<String, LyricsResult>(24, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, LyricsResult>?): Boolean {
             return size > MEMORY_CACHE_MAX_ENTRIES
         }
     }
-    private val fetchExecutor: ExecutorService by lazy {
-        val nextThreadId = AtomicInteger(1)
-        Executors.newFixedThreadPool(2) { runnable ->
-            Thread(runnable, "ytm-lyrics-fetch-${nextThreadId.getAndIncrement()}").apply {
-                isDaemon = true
-            }
-        }
-    }
 
     private val INVALID_FILENAME_REGEX = Regex("""[\\/:*?"<>|\u0000-\u001f]""")
-    private val OVH_HEADER_REGEX = Regex("""^Paroles de la chanson [^\r\n]+[\r\n]+""", RegexOption.IGNORE_CASE)
     private val NETEASE_WORD_TIMING_REGEX = Regex("""^\[\d+,\d+]""", RegexOption.MULTILINE)
 
-    internal data class ScoredLyricsCandidate(
-        val score: Int,
-        val result: LyricsResult
-    )
+    fun init(context: Context) {
+        YtmNetworkClient.init(context)
+    }
+
+    fun cancelActiveRequests() {
+        synchronized(fetchLock) {
+            activeAsyncJob?.cancel()
+            activeAsyncJob = null
+        }
+        fetchScope.coroutineContext.cancelChildren()
+    }
 
     fun sanitizeTitleAndArtist(rawTitle: String, rawArtist: String): Pair<String, String> =
         LyricsMatcher.sanitizeTitleAndArtist(rawTitle, rawArtist)
@@ -130,9 +562,9 @@ object LyricsRepository {
 
     internal fun companionAndLegacyLrcFiles(audioFile: File, lyricsDir: File): List<File> {
         val baseName = audioFile.nameWithoutExtension
-        val companion = File(lyricsDir, "$baseName.lrc")
-        val legacy = audioFile.parentFile?.let { File(it, "$baseName.lrc") }
-        return listOfNotNull(companion, legacy).distinctBy { it.absolutePath }
+        val primary = File(lyricsDir, "$baseName.lrc")
+        val legacySibling = File(audioFile.parentFile ?: FileUtils.getDownloadDir(), "$baseName.lrc")
+        return listOf(primary, legacySibling).distinctBy { it.absolutePath }
     }
 
     internal fun hasLocalLyricsFiles(audioFile: File, lyricsDir: File): Boolean {
@@ -140,25 +572,29 @@ object LyricsRepository {
     }
 
     internal fun deleteLocalLyricsFiles(audioFile: File, lyricsDir: File): Boolean {
-        var deletedAny = false
+        var deleted = false
         for (candidate in companionAndLegacyLrcFiles(audioFile, lyricsDir)) {
             if (candidate.exists() && candidate.delete()) {
-                deletedAny = true
+                deleted = true
             }
         }
         evictMemoryCacheForTrack(audioFile.nameWithoutExtension)
-        return deletedAny
+        return deleted
     }
 
     internal fun evictMemoryCacheForTrack(rawTitle: String, rawArtist: String = "") {
         val (cleanTitle, cleanArtist) = sanitizeTitleAndArtist(rawTitle, rawArtist)
-        val normTitle = normalizeForMatch(cleanTitle.ifBlank { rawTitle })
-        if (normTitle.isEmpty()) return
+        val normTitle = normalizeForMatch(cleanTitle)
         val normArtist = normalizeForMatch(cleanArtist)
-        val prefix = "$normTitle|$normArtist|"
+        if (normTitle.isEmpty()) return
+        val expectedPrefix = "$normTitle|$normArtist|"
         synchronized(memoryCache) {
-            val keysToRemove = memoryCache.keys.filter { it.startsWith(prefix) }
-            keysToRemove.forEach { memoryCache.remove(it) }
+            val iterator = memoryCache.entries.iterator()
+            while (iterator.hasNext()) {
+                if (iterator.next().key.startsWith(expectedPrefix)) {
+                    iterator.remove()
+                }
+            }
         }
     }
 
@@ -225,7 +661,6 @@ object LyricsRepository {
             if (tmpFile.renameTo(targetFile)) {
                 return true
             }
-            // Fallback when destination already exists on Windows or Android shared storage.
             if (targetFile.exists()) {
                 val candidateBackup = File(parent, ".${targetFile.name}.${System.nanoTime()}.bak")
                 if (targetFile.renameTo(candidateBackup)) {
@@ -234,21 +669,21 @@ object LyricsRepository {
                         candidateBackup.delete()
                         return true
                     }
-                    candidateBackup.renameTo(targetFile)
                 }
             }
             targetFile.writeText(lrcContent, Charsets.UTF_8)
             true
         } catch (_: Exception) {
+            if (backupFile != null && !targetFile.exists() && backupFile.exists()) {
+                backupFile.renameTo(targetFile)
+            }
             false
         } finally {
             if (tmpFile.exists()) {
                 tmpFile.delete()
             }
-            backupFile?.let { backup ->
-                if (backup.exists() && targetFile.exists()) {
-                    backup.delete()
-                }
+            if (backupFile != null && backupFile.exists() && targetFile.exists()) {
+                backupFile.delete()
             }
         }
     }
@@ -262,91 +697,125 @@ object LyricsRepository {
         onResult: (LyricsResult?) -> Unit
     ) {
         if (title.isBlank() && offlineFile == null) {
-            mainHandler.post { onResult(null) }
+            fetchScope.launch(Dispatchers.Main.immediate) {
+                onResult(null)
+            }
             return
         }
 
         val effectiveTitle = title.ifBlank { offlineFile?.nameWithoutExtension.orEmpty() }
         val (cleanTitle, cleanArtist) = sanitizeTitleAndArtist(effectiveTitle, artist)
 
-        fetchExecutor.execute {
-            val result = try {
-                val resolvedDurationMs = if (durationMs > 0L) durationMs else extractAudioDurationMs(offlineFile)
-                val cacheKey = buildCacheKey(cleanTitle, cleanArtist, resolvedDurationMs)
-
-                val localFile = if (!ignoreLocalCache) {
-                    findLocalLrcFile(
-                        title = cleanTitle.ifBlank { effectiveTitle },
-                        artist = cleanArtist,
-                        offlineFile = offlineFile
-                    )
-                } else {
-                    null
+        synchronized(fetchLock) {
+            activeAsyncJob?.cancel()
+            activeAsyncJob = fetchScope.launch {
+                val result = resolveLyricsSuspend(
+                    effectiveTitle = effectiveTitle,
+                    cleanTitle = cleanTitle,
+                    cleanArtist = cleanArtist,
+                    durationMs = durationMs,
+                    offlineFile = offlineFile,
+                    ignoreLocalCache = ignoreLocalCache
+                )
+                withContext(Dispatchers.Main.immediate) {
+                    onResult(result)
                 }
-                if (localFile != null) {
-                    val raw = localFile.readText(Charsets.UTF_8)
-                    val localParsed = parseLrcToResult(
-                        raw = raw,
-                        title = cleanTitle.ifBlank { effectiveTitle },
-                        artist = cleanArtist
-                    )
-                    val stampedDurMs = extractDurationTagMs(raw)
-                    val needsDurationRevalidation = resolvedDurationMs > 0L &&
-                        (stampedDurMs <= 0L || abs(stampedDurMs - resolvedDurationMs) > DURATION_REVALIDATE_TOLERANCE_MS)
+            }
+        }
+    }
 
-                    val finalLocal = if (needsDurationRevalidation) {
-                        val cached = if (!ignoreLocalCache) getCachedLyrics(cacheKey) else null
-                        if (cached != null) {
-                            cached
-                        } else {
-                            val refreshed = fetchLyricsWithFallbacks(cleanTitle, cleanArtist, resolvedDurationMs)
-                            when {
-                                refreshed != null && refreshed.isSynced -> {
-                                    if (offlineFile != null) {
-                                        val targetSave = FileUtils.getCompanionLrcFile(offlineFile)
-                                        saveLrcToFile(formatLrcWithDurationTag(refreshed.rawLrc, resolvedDurationMs), targetSave)
-                                    }
-                                    refreshed
-                                }
-                                refreshed != null && localParsed == null -> {
-                                    if (offlineFile != null) {
-                                        val targetSave = FileUtils.getCompanionLrcFile(offlineFile)
-                                        saveLrcToFile(formatLrcWithDurationTag(refreshed.rawLrc, resolvedDurationMs), targetSave)
-                                    }
-                                    refreshed
-                                }
-                                localParsed != null -> {
-                                    // Stamp [duration:...] onto plain or synced offline .lrc so it does not re-query on every play.
-                                    if (offlineFile != null) {
-                                        val targetSave = FileUtils.getCompanionLrcFile(offlineFile)
-                                        saveLrcToFile(formatLrcWithDurationTag(raw, resolvedDurationMs), targetSave)
-                                    }
-                                    localParsed
-                                }
-                                else -> null
-                            }
-                        }
-                    } else {
-                        localParsed
-                    }
-                    finalLocal?.also { putCachedLyrics(cacheKey, it) }
-                } else {
-                    val cached = if (!ignoreLocalCache) getCachedLyrics(cacheKey) else null
-                    val resolved = cached
-                        ?: fetchLyricsWithFallbacks(cleanTitle, cleanArtist, resolvedDurationMs)?.also { fetched ->
-                            putCachedLyrics(cacheKey, fetched)
-                        }
-                    if (offlineFile != null && resolved != null && resolved.rawLrc.isNotBlank()) {
-                        val companion = FileUtils.getCompanionLrcFile(offlineFile)
-                        saveLrcToFile(formatLrcWithDurationTag(resolved.rawLrc, resolvedDurationMs), companion)
-                    }
-                    resolved
-                }
-            } catch (_: Exception) {
+    private suspend fun resolveLyricsSuspend(
+        effectiveTitle: String,
+        cleanTitle: String,
+        cleanArtist: String,
+        durationMs: Long,
+        offlineFile: File?,
+        ignoreLocalCache: Boolean
+    ): LyricsResult? {
+        return try {
+            val resolvedDurationMs = if (durationMs > 0L) durationMs else extractAudioDurationMs(offlineFile)
+            val cacheKey = buildCacheKey(cleanTitle, cleanArtist, resolvedDurationMs)
+
+            val localFile = if (!ignoreLocalCache) {
+                findLocalLrcFile(
+                    title = cleanTitle.ifBlank { effectiveTitle },
+                    artist = cleanArtist,
+                    offlineFile = offlineFile
+                )
+            } else {
                 null
             }
+            if (localFile != null) {
+                val raw = localFile.readText(Charsets.UTF_8)
+                val localParsed = parseLrcToResult(
+                    raw = raw,
+                    title = cleanTitle.ifBlank { effectiveTitle },
+                    artist = cleanArtist
+                )
+                val stampedDurMs = extractDurationTagMs(raw)
+                val needsDurationRevalidation = resolvedDurationMs > 0L &&
+                    (stampedDurMs <= 0L || abs(stampedDurMs - resolvedDurationMs) > DURATION_REVALIDATE_TOLERANCE_MS)
 
-            mainHandler.post { onResult(result) }
+                val finalLocal = if (needsDurationRevalidation) {
+                    val cached = if (!ignoreLocalCache) getCachedLyrics(cacheKey) else null
+                    if (cached != null) {
+                        cached
+                    } else {
+                        val refreshed = remoteClient.fetchLyricsWithFallbacks(
+                            cleanTitle = cleanTitle,
+                            cleanArtist = cleanArtist,
+                            durationMs = resolvedDurationMs,
+                            bypassHttpCache = ignoreLocalCache
+                        )
+                        when {
+                            refreshed != null && refreshed.isSynced -> {
+                                if (offlineFile != null) {
+                                    val targetSave = FileUtils.getCompanionLrcFile(offlineFile)
+                                    saveLrcToFile(formatLrcWithDurationTag(refreshed.rawLrc, resolvedDurationMs), targetSave)
+                                }
+                                refreshed
+                            }
+                            refreshed != null && localParsed == null -> {
+                                if (offlineFile != null) {
+                                    val targetSave = FileUtils.getCompanionLrcFile(offlineFile)
+                                    saveLrcToFile(formatLrcWithDurationTag(refreshed.rawLrc, resolvedDurationMs), targetSave)
+                                }
+                                refreshed
+                            }
+                            localParsed != null -> {
+                                if (offlineFile != null) {
+                                    val targetSave = FileUtils.getCompanionLrcFile(offlineFile)
+                                    saveLrcToFile(formatLrcWithDurationTag(raw, resolvedDurationMs), targetSave)
+                                }
+                                localParsed
+                            }
+                            else -> null
+                        }
+                    }
+                } else {
+                    localParsed
+                }
+                finalLocal?.also { putCachedLyrics(cacheKey, it) }
+            } else {
+                val cached = if (!ignoreLocalCache) getCachedLyrics(cacheKey) else null
+                val resolved = cached ?: remoteClient.fetchLyricsWithFallbacks(
+                    cleanTitle = cleanTitle,
+                    cleanArtist = cleanArtist,
+                    durationMs = resolvedDurationMs,
+                    bypassHttpCache = ignoreLocalCache
+                )?.also { fetched ->
+                    putCachedLyrics(cacheKey, fetched)
+                }
+                if (offlineFile != null && resolved != null && resolved.rawLrc.isNotBlank()) {
+                    val companion = FileUtils.getCompanionLrcFile(offlineFile)
+                    saveLrcToFile(formatLrcWithDurationTag(resolved.rawLrc, resolvedDurationMs), companion)
+                }
+                resolved
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
         }
     }
 
@@ -365,7 +834,9 @@ object LyricsRepository {
         val cacheKey = buildCacheKey(cleanTitle, cleanArtist, resolvedDurationMs)
 
         val result = getCachedLyrics(cacheKey)
-            ?: fetchLyricsWithFallbacks(cleanTitle, cleanArtist, resolvedDurationMs)?.also {
+            ?: runBlocking(Dispatchers.IO) {
+                remoteClient.fetchLyricsWithFallbacks(cleanTitle, cleanArtist, resolvedDurationMs)
+            }?.also {
                 putCachedLyrics(cacheKey, it)
             }
             ?: return null
@@ -383,372 +854,8 @@ object LyricsRepository {
         return if (saveLrcToFile(contentToSave, targetFile)) targetFile else null
     }
 
-    private fun fetchLyricsWithFallbacks(
-        cleanTitle: String,
-        cleanArtist: String,
-        durationMs: Long
-    ): LyricsResult? {
-        val titleVariants = extractTitleSearchVariants(cleanTitle)
-        if (titleVariants.isEmpty()) return null
-
-        var plainFallback: LyricsResult? = null
-        val syncedCapableFetchers: List<(String, String, Long) -> ScoredLyricsCandidate?> = listOf(
-            ::fetchFromLrclib,
-            ::fetchFromNetease,
-            ::fetchFromKugou
-        )
-        for (fetcher in syncedCapableFetchers) {
-            val primary = fetcher(titleVariants.first(), cleanArtist, durationMs)
-            if (primary != null) {
-                if (primary.result.isSynced) return primary.result
-                if (plainFallback == null) plainFallback = primary.result
-            }
-            if (titleVariants.size > 1) {
-                var bestSegment: ScoredLyricsCandidate? = null
-                for (segment in titleVariants.drop(1)) {
-                    val candidate = fetcher(segment, cleanArtist, durationMs) ?: continue
-                    if (candidate.result.isSynced) {
-                        if (bestSegment == null || candidate.score > bestSegment.score) {
-                            bestSegment = candidate
-                        }
-                    } else if (plainFallback == null) {
-                        plainFallback = candidate.result
-                    }
-                }
-                if (bestSegment != null) return bestSegment.result
-            }
-        }
-        if (plainFallback != null) return plainFallback
-        for (variant in titleVariants) {
-            val ovh = fetchFromLyricsOvh(variant, cleanArtist)
-            if (ovh != null) return ovh
-        }
-        return null
-    }
-
-    private fun fetchFromLrclib(cleanTitle: String, cleanArtist: String, durationMs: Long): ScoredLyricsCandidate? {
-        val query = listOf(cleanTitle, cleanArtist)
-            .filter { it.isNotBlank() }
-            .joinToString(" ")
-            .trim()
-        if (query.isEmpty()) return null
-
-        val primaryResults = requestLrclibSearch(query)
-        val primaryBest = if (primaryResults != null && primaryResults.length() > 0) {
-            selectBestCandidate(primaryResults, cleanTitle, cleanArtist, durationMs)
-        } else {
-            null
-        }
-        if (primaryBest != null) return primaryBest
-
-        if (cleanArtist.isNotBlank() && cleanTitle.isNotBlank()) {
-            val titleOnlyResults = requestLrclibSearch(cleanTitle)
-            if (titleOnlyResults != null && titleOnlyResults.length() > 0) {
-                return selectBestCandidate(titleOnlyResults, cleanTitle, cleanArtist, durationMs)
-            }
-        }
-        return null
-    }
-
-    private fun requestLrclibSearch(query: String): JSONArray? {
-        val encodedQuery = URLEncoder.encode(query, "UTF-8")
-        val body = requestUrlText("$LRCLIB_SEARCH_URL?q=$encodedQuery") ?: return null
-        return try {
-            JSONArray(body)
-        } catch (_: Exception) {
-            null
-        }
-    }
-
-    private fun fetchFromNetease(cleanTitle: String, cleanArtist: String, durationMs: Long): ScoredLyricsCandidate? {
-        val primaryQuery = listOf(cleanTitle, cleanArtist)
-            .filter { it.isNotBlank() }
-            .joinToString(" ")
-            .trim()
-        if (primaryQuery.isEmpty()) return null
-
-        val neteaseHeaders = mapOf(
-            "Referer" to "https://music.163.com",
-            "User-Agent" to BROWSER_USER_AGENT
-        )
-
-        val pickNeteaseSong: (JSONArray) -> Pair<JSONObject, Int>? = { arr ->
-            pickBestJsonCandidate(arr, cleanTitle, cleanArtist, durationMs) { song ->
-                val songId = song.optLong("id", -1L)
-                if (songId <= 0L) return@pickBestJsonCandidate null
-                val trackName = song.optNonNullString("name").trim()
-                val artistName = song.optJSONArray("artists")
-                    ?.optJSONObject(0)
-                    ?.optNonNullString("name")
-                    ?.trim()
-                    .orEmpty()
-                Triple(trackName, artistName, song.optDouble("duration", -1.0) / 1000.0)
-            }
-        }
-
-        val primarySongs = requestNeteaseSearch(primaryQuery, neteaseHeaders)
-        val primaryMatch = if (primarySongs != null && primarySongs.length() > 0) pickNeteaseSong(primarySongs) else null
-        val bestMatch = primaryMatch ?: run {
-            if (cleanArtist.isNotBlank() && cleanTitle.isNotBlank()) {
-                val titleOnlySongs = requestNeteaseSearch(cleanTitle, neteaseHeaders)
-                if (titleOnlySongs != null && titleOnlySongs.length() > 0) pickNeteaseSong(titleOnlySongs) else null
-            } else {
-                null
-            }
-        } ?: return null
-
-        val (bestSong, metaScore) = bestMatch
-        val bestSongId = bestSong.optLong("id", -1L)
-        val bestTrackName = bestSong.optNonNullString("name").trim().ifBlank { cleanTitle }
-        val bestArtistName = bestSong.optJSONArray("artists")
-            ?.optJSONObject(0)
-            ?.optNonNullString("name")
-            ?.trim()
-            .orEmpty()
-            .ifBlank { cleanArtist }
-
-        val lyricBody = requestUrlText(
-            "$NETEASE_LYRIC_URL?id=$bestSongId&lv=1&kv=1&tv=-1",
-            neteaseHeaders
-        ) ?: return null
-
-        return try {
-            val json = JSONObject(lyricBody)
-            val standardLrc = json.optJSONObject("lrc")?.optNonNullString("lyric")?.trim().orEmpty()
-            val karaokeLrc = json.optJSONObject("klyric")?.optNonNullString("lyric")?.trim().orEmpty()
-            val usableKaraokeLrc = karaokeLrc.takeIf { it.isNotEmpty() && !isNeteaseWordTimingMarkup(it) }.orEmpty()
-            val rawLrc = standardLrc.ifEmpty { usableKaraokeLrc }
-            if (rawLrc.isEmpty()) return null
-            val parsed = parseLrcToResult(rawLrc, bestTrackName, bestArtistName) ?: return null
-            ScoredLyricsCandidate(score = (if (parsed.isSynced) 100 else 0) + metaScore, result = parsed)
-        } catch (_: Exception) {
-            null
-        }
-    }
-
     internal fun isNeteaseWordTimingMarkup(raw: String): Boolean {
         return NETEASE_WORD_TIMING_REGEX.containsMatchIn(raw.trim())
-    }
-
-    private fun requestNeteaseSearch(query: String, headers: Map<String, String>): JSONArray? {
-        val encodedQuery = URLEncoder.encode(query, "UTF-8")
-        val body = requestUrlText("$NETEASE_SEARCH_URL?s=$encodedQuery&type=1&limit=5", headers) ?: return null
-        return try {
-            JSONObject(body).optJSONObject("result")?.optJSONArray("songs")
-        } catch (_: Exception) {
-            null
-        }
-    }
-
-    private fun fetchFromKugou(cleanTitle: String, cleanArtist: String, durationMs: Long): ScoredLyricsCandidate? {
-        val query = listOf(cleanArtist, cleanTitle)
-            .filter { it.isNotBlank() }
-            .joinToString(" ")
-            .trim()
-        if (query.isEmpty()) return null
-
-        val durationCandidates = if (durationMs > 0L) requestKugouCandidates(query, durationMs) else null
-        val candidates = if (durationCandidates != null && durationCandidates.length() > 0) {
-            durationCandidates
-        } else {
-            requestKugouCandidates(query, durationMs = null)
-        }
-        if (candidates == null || candidates.length() == 0) return null
-
-        val bestMatch = pickBestJsonCandidate(candidates, cleanTitle, cleanArtist, durationMs) { item ->
-            val id = item.optNonNullString("id").trim()
-            val accessKey = item.optNonNullString("accesskey").trim()
-            if (id.isEmpty() || accessKey.isEmpty()) return@pickBestJsonCandidate null
-            val trackName = item.optNonNullString("song").trim()
-            val artistName = item.optNonNullString("singer").trim()
-            Triple(trackName, artistName, item.optDouble("duration", -1.0) / 1000.0)
-        } ?: return null
-
-        val (bestCandidate, metaScore) = bestMatch
-        val bestId = bestCandidate.optNonNullString("id").trim()
-        val bestAccessKey = bestCandidate.optNonNullString("accesskey").trim()
-        val bestTrackName = bestCandidate.optNonNullString("song").trim().ifBlank { cleanTitle }
-        val bestArtistName = bestCandidate.optNonNullString("singer").trim().ifBlank { cleanArtist }
-
-        val downloadUrl = "$KUGOU_DOWNLOAD_URL?ver=1&client=pc" +
-            "&id=${URLEncoder.encode(bestId, "UTF-8")}" +
-            "&accesskey=${URLEncoder.encode(bestAccessKey, "UTF-8")}" +
-            "&fmt=lrc&charset=utf8"
-        val downloadBody = requestUrlText(downloadUrl) ?: return null
-
-        return try {
-            val base64Content = JSONObject(downloadBody).optNonNullString("content").trim()
-            if (base64Content.isEmpty()) return null
-            val decodedBytes = Base64.decode(base64Content, Base64.DEFAULT)
-            val rawLrc = String(decodedBytes, Charsets.UTF_8).trim()
-            if (rawLrc.isEmpty()) return null
-            val parsed = parseLrcToResult(rawLrc, bestTrackName, bestArtistName) ?: return null
-            ScoredLyricsCandidate(score = (if (parsed.isSynced) 100 else 0) + metaScore, result = parsed)
-        } catch (_: Exception) {
-            null
-        }
-    }
-
-    private fun requestKugouCandidates(query: String, durationMs: Long?): JSONArray? {
-        val encodedQuery = URLEncoder.encode(query, "UTF-8")
-        // Jangan kirim &duration=0 ke KuGou karena KuGou akan mengembalikan 0 kandidat
-        val durationParam = if (durationMs != null && durationMs > 0L) "&duration=$durationMs" else ""
-        val body = requestUrlText("$KUGOU_SEARCH_URL?ver=1&man=yes&client=pc&keyword=$encodedQuery$durationParam")
-            ?: return null
-        return try {
-            JSONObject(body).optJSONArray("candidates")
-        } catch (_: Exception) {
-            null
-        }
-    }
-
-    private fun fetchFromLyricsOvh(cleanTitle: String, cleanArtist: String): LyricsResult? {
-        if (cleanTitle.isBlank() || cleanArtist.isBlank()) return null
-
-        val encodedArtist = encodeUrlPathSegment(cleanArtist)
-        val encodedTitle = encodeUrlPathSegment(cleanTitle)
-        val body = requestUrlText("$LYRICS_OVH_BASE_URL/$encodedArtist/$encodedTitle") ?: return null
-
-        return try {
-            val rawLyrics = JSONObject(body).optNonNullString("lyrics")
-            val cleaned = OVH_HEADER_REGEX.replace(rawLyrics, "")
-                .replace("\r\n", "\n")
-                .trim()
-            if (cleaned.isEmpty()) return null
-            parseLrcToResult(cleaned, cleanTitle, cleanArtist)
-        } catch (_: Exception) {
-            null
-        }
-    }
-
-    private fun requestUrlText(urlString: String, headers: Map<String, String> = emptyMap()): String? {
-        var conn: HttpURLConnection? = null
-        return try {
-            val url = URL(urlString)
-            conn = (url.openConnection() as HttpURLConnection).apply {
-                requestMethod = "GET"
-                connectTimeout = CONNECT_TIMEOUT_MS
-                readTimeout = READ_TIMEOUT_MS
-                setRequestProperty("User-Agent", USER_AGENT)
-                setRequestProperty("Accept", "application/json")
-                headers.forEach { (key, value) -> setRequestProperty(key, value) }
-            }
-
-            if (conn.responseCode !in 200..299) return null
-            val body = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
-            body.takeIf { it.isNotBlank() }
-        } catch (_: Exception) {
-            null
-        } finally {
-            conn?.disconnect()
-        }
-    }
-
-    private fun encodeUrlPathSegment(segment: String): String {
-        return URLEncoder.encode(segment.trim(), "UTF-8").replace("+", "%20")
-    }
-
-    private fun selectBestCandidate(
-        array: JSONArray,
-        targetTitle: String,
-        targetArtist: String,
-        durationMs: Long
-    ): ScoredLyricsCandidate? {
-        val normTargetTitle = normalizeForMatch(targetTitle)
-        val normTargetArtist = normalizeForMatch(targetArtist)
-        val targetDurationSec = if (durationMs > 0L) durationMs / 1000.0 else -1.0
-
-        var bestCandidate: ScoredLyricsCandidate? = null
-
-        for (i in 0 until array.length()) {
-            val item = array.optJSONObject(i) ?: continue
-            val synced = item.optNonNullString("syncedLyrics").trim()
-            val plain = item.optNonNullString("plainLyrics").trim()
-            if (synced.isEmpty() && plain.isEmpty()) continue
-
-            val trackName = item.optNonNullString("trackName").trim()
-            val artistName = item.optNonNullString("artistName").trim()
-            val durationSec = item.optDouble("duration", -1.0)
-            val normTrack = normalizeForMatch(trackName)
-            val normArtist = normalizeForMatch(artistName)
-            val metaScore = scoreCandidateMetadata(
-                normTrack = normTrack,
-                normArtist = normArtist,
-                candidateDurationSec = durationSec,
-                normTargetTitle = normTargetTitle,
-                normTargetArtist = normTargetArtist,
-                targetDurationSec = targetDurationSec
-            )
-            val artistMismatch = normTargetArtist.isNotEmpty() && !artistsMatch(normArtist, normTargetArtist)
-            if (artistMismatch && normTrack != normTargetTitle) {
-                continue
-            }
-            val minMetaScore = if (artistMismatch) 70 else 20
-            if (!LyricsMatcher.shouldAcceptLrclibCandidate(normTrack, normTargetTitle, metaScore, minMetaScore)) {
-                continue
-            }
-
-            val parsedSelection = selectParsedLyrics(synced, plain) ?: continue
-            val (effectiveIsSynced, lines, rawLrc) = parsedSelection
-            val baseScore = (if (effectiveIsSynced) 100 else 0) + metaScore
-            val finalScore = baseScore + if (effectiveIsSynced) LyricsMatcher.scoreSyncedLineCadence(lines) else 0
-            if (bestCandidate == null || finalScore > bestCandidate.score) {
-                bestCandidate = ScoredLyricsCandidate(
-                    score = finalScore,
-                    result = LyricsResult(
-                        title = trackName.ifBlank { targetTitle },
-                        artist = artistName.ifBlank { targetArtist },
-                        isSynced = effectiveIsSynced,
-                        lines = lines,
-                        rawLrc = rawLrc
-                    )
-                )
-            }
-        }
-
-        return bestCandidate
-    }
-
-    private fun pickBestJsonCandidate(
-        array: JSONArray,
-        cleanTitle: String,
-        cleanArtist: String,
-        durationMs: Long,
-        extractMeta: (JSONObject) -> Triple<String, String, Double>?
-    ): Pair<JSONObject, Int>? {
-        val normTargetTitle = normalizeForMatch(cleanTitle)
-        val normTargetArtist = normalizeForMatch(cleanArtist)
-        val targetDurationSec = if (durationMs > 0L) durationMs / 1000.0 else -1.0
-
-        var bestItem: JSONObject? = null
-        var bestScore = Int.MIN_VALUE
-
-        for (i in 0 until array.length()) {
-            val item = array.optJSONObject(i) ?: continue
-            val (trackName, artistName, durationSec) = extractMeta(item) ?: continue
-            val normTrack = normalizeForMatch(trackName)
-            val normArtist = normalizeForMatch(artistName)
-
-            val score = scoreCandidateMetadata(
-                normTrack = normTrack,
-                normArtist = normArtist,
-                candidateDurationSec = durationSec,
-                normTargetTitle = normTargetTitle,
-                normTargetArtist = normTargetArtist,
-                targetDurationSec = targetDurationSec
-            )
-            val artistMismatch = normTargetArtist.isNotEmpty() && !artistsMatch(normArtist, normTargetArtist)
-            if (artistMismatch && normTrack != normTargetTitle) continue
-            val minMetaScore = if (artistMismatch) 70 else 20
-            if (!LyricsMatcher.shouldAcceptLrclibCandidate(normTrack, normTargetTitle, score, minMetaScore)) continue
-
-            if (score > bestScore) {
-                bestScore = score
-                bestItem = item
-            }
-        }
-
-        return bestItem?.let { it to bestScore }
     }
 
     internal fun scoreCandidateMetadata(
@@ -767,7 +874,7 @@ object LyricsRepository {
         targetDurationSec = targetDurationSec
     )
 
-    private fun parseLrcToResult(raw: String, title: String, artist: String): LyricsResult? {
+    internal fun parseLrcToResult(raw: String, title: String, artist: String): LyricsResult? {
         val syncedLines = LrcParser.parse(raw)
         if (syncedLines.isNotEmpty()) {
             return LyricsResult(
@@ -789,11 +896,6 @@ object LyricsRepository {
             )
         }
         return null
-    }
-
-    private fun JSONObject.optNonNullString(key: String): String {
-        // Android's JSONObject.optString converts explicit JSON null values to literal "null".
-        return if (isNull(key)) "" else optString(key, "")
     }
 
     internal fun selectParsedLyrics(synced: String, plain: String): Triple<Boolean, List<LyricLine>, String>? {
