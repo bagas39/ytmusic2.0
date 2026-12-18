@@ -17,6 +17,7 @@ import java.io.File
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.serialization.json.Json
 import okhttp3.Cache
@@ -35,8 +36,11 @@ import okio.source
  */
 internal data class LocalAudioArtwork(val audioFile: File)
 
-internal class LocalAudioArtworkKeyer : Keyer<LocalAudioArtwork> {
+internal class LocalAudioArtworkKeyer(
+    private val onKeyInvokedForTest: ((Thread) -> Unit)? = null
+) : Keyer<LocalAudioArtwork> {
     override fun key(data: LocalAudioArtwork, options: Options): String {
+        onKeyInvokedForTest?.invoke(Thread.currentThread())
         val coverFile = safeResolveCompanionCover(data.audioFile)
         val audioModified = safeLastModified(data.audioFile)
         return if (coverFile != null) {
@@ -212,14 +216,16 @@ object YtmNetworkClient {
 
     internal fun buildSharedImageLoader(
         context: Context,
-        networkClient: OkHttpClient
+        networkClient: OkHttpClient,
+        keyerObserverForTest: ((Thread) -> Unit)? = null
     ): ImageLoader {
         val app = context.applicationContext
         val diskCacheDir = File(app.cacheDir, "ytm_artwork_cache")
         return ImageLoader.Builder(app)
             .okHttpClient(networkClient)
+            .interceptorDispatcher(Dispatchers.IO)
             .components {
-                add(LocalAudioArtworkKeyer())
+                add(LocalAudioArtworkKeyer(keyerObserverForTest))
                 add(LocalAudioArtworkFetcher.Factory())
             }
             .memoryCache {

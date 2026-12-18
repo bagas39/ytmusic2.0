@@ -434,4 +434,35 @@ class LyricsRepositoryUnitTest {
         assertTrue(validSynced!!.first)
         assertEquals("[00:05.00]Synced line", validSynced.third)
     }
+
+    @Test
+    fun evictMemoryCacheForTrackFallsBackToRawTitleWhenSanitizedTitleIsBlank() {
+        val rawTitle = "[Live]"
+        val key = LyricsRepository.buildCacheKey(rawTitle, "")
+        val dummy = LyricsResult(
+            title = rawTitle,
+            artist = "",
+            isSynced = false,
+            lines = listOf(LyricLine(0L, "Live line")),
+            rawLrc = "Live line"
+        )
+        LyricsRepository.putCachedLyrics(key, dummy)
+        try {
+            assertTrue(LyricsRepository.memoryCacheKeysSnapshot().contains(key))
+            LyricsRepository.evictMemoryCacheForTrack(rawTitle)
+            assertFalse(LyricsRepository.memoryCacheKeysSnapshot().contains(key))
+        } finally {
+            LyricsRepository.evictMemoryCacheForTrack(rawTitle)
+        }
+    }
+
+    @Test
+    fun companionAndLegacyLrcFilesOmitsLegacyPathWhenAudioParentIsNull() {
+        val lyricsDir = tempFolder.newFolder("lyrics_no_parent")
+        val relativeAudio = File("song.mp3")
+        assertNull(relativeAudio.parentFile)
+
+        val candidates = LyricsRepository.companionAndLegacyLrcFiles(relativeAudio, lyricsDir)
+        assertEquals(listOf(File(lyricsDir, "song.lrc").absolutePath), candidates.map { it.absolutePath })
+    }
 }

@@ -126,7 +126,7 @@ class MusicBackgroundService : Service() {
             cancelScheduledRelease = ::cancelPendingLockRelease
         )
         defaultArtworkBitmap = BitmapFactory.decodeResource(resources, R.mipmap.ic_launcher)
-            ?.let { SharedArtworkLoader.toBoundedSoftwareBitmap(it, SharedArtworkLoader.NOTIFICATION_MAX_DIM_PX) }
+            ?.let { SharedArtworkLoader.toBoundedSoftwareBitmap(it, SharedArtworkLoader.SHARED_ARTWORK_MAX_DIM_PX) }
         createNotificationChannel()
         initMediaSession()
         registerNoisyReceiver()

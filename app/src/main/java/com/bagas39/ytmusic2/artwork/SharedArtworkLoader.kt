@@ -7,10 +7,12 @@ import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.drawable.BitmapDrawable
 import coil.ImageLoader
+import coil.decode.DataSource
 import coil.network.HttpException
 import coil.request.ErrorResult
 import coil.request.ImageRequest
 import coil.request.SuccessResult
+import coil.size.Precision
 import coil.size.Scale
 import com.bagas39.ytmusic2.ambient.AmbientArtworkState
 import com.bagas39.ytmusic2.network.LocalAudioArtwork
@@ -21,7 +23,8 @@ import kotlin.coroutines.cancellation.CancellationException
 
 internal data class ArtworkFetchResult(
     val bitmap: Bitmap?,
-    val isTransientFailure: Boolean
+    val isTransientFailure: Boolean,
+    val dataSource: DataSource? = null
 )
 
 /**
@@ -30,8 +33,7 @@ internal data class ArtworkFetchResult(
  */
 internal object SharedArtworkLoader {
 
-    const val AMBIENT_MAX_DIM_PX = 544
-    const val NOTIFICATION_MAX_DIM_PX = 512
+    const val SHARED_ARTWORK_MAX_DIM_PX = 544
 
     private val googleSizeRegex = Regex("=w\\d+-h\\d+[^&\\s]*")
 
@@ -46,7 +48,7 @@ internal object SharedArtworkLoader {
         val result = loadBitmapInternal(
             context = context,
             source = trimmed,
-            maxDimPx = AMBIENT_MAX_DIM_PX,
+            maxDimPx = SHARED_ARTWORK_MAX_DIM_PX,
             imageLoader = imageLoader
         )
         val bitmap = result.bitmap
@@ -69,7 +71,7 @@ internal object SharedArtworkLoader {
         return loadBitmapInternal(
             context = context,
             source = trimmed,
-            maxDimPx = NOTIFICATION_MAX_DIM_PX,
+            maxDimPx = SHARED_ARTWORK_MAX_DIM_PX,
             imageLoader = imageLoader
         )
     }
@@ -103,7 +105,7 @@ internal object SharedArtworkLoader {
         return clean
     }
 
-    private suspend fun loadBitmapInternal(
+    internal suspend fun loadBitmapInternal(
         context: Context,
         source: String,
         maxDimPx: Int,
@@ -124,7 +126,8 @@ internal object SharedArtworkLoader {
                         if (bmp != null && !bmp.isRecycled) {
                             return ArtworkFetchResult(
                                 bitmap = toBoundedSoftwareBitmap(bmp, maxDimPx),
-                                isTransientFailure = false
+                                isTransientFailure = false,
+                                dataSource = result.dataSource
                             )
                         }
                     }
@@ -150,7 +153,11 @@ internal object SharedArtworkLoader {
             is SuccessResult -> {
                 val bmp = (result.drawable as? BitmapDrawable)?.bitmap
                 val bounded = bmp?.takeIf { !it.isRecycled }?.let { toBoundedSoftwareBitmap(it, maxDimPx) }
-                ArtworkFetchResult(bitmap = bounded, isTransientFailure = false)
+                ArtworkFetchResult(
+                    bitmap = bounded,
+                    isTransientFailure = false,
+                    dataSource = result.dataSource
+                )
             }
             is ErrorResult -> {
                 if (result.throwable is CancellationException) {
@@ -161,7 +168,7 @@ internal object SharedArtworkLoader {
         }
     }
 
-    private fun buildCoilRequest(
+    internal fun buildCoilRequest(
         context: Context,
         data: Any,
         maxDimPx: Int
@@ -170,6 +177,7 @@ internal object SharedArtworkLoader {
             .data(data)
             .size(maxDimPx, maxDimPx)
             .scale(Scale.FIT)
+            .precision(Precision.INEXACT)
             .allowHardware(false)
             .bitmapConfig(Bitmap.Config.ARGB_8888)
             .build()

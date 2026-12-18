@@ -2,8 +2,11 @@ package com.bagas39.ytmusic2.artwork
 
 import android.graphics.Bitmap
 import android.os.Looper
+import coil.decode.DataSource
+import coil.request.SuccessResult
 import com.bagas39.ytmusic2.ambient.AmbientArtworkLoader
 import com.bagas39.ytmusic2.ambient.AmbientArtworkState
+import com.bagas39.ytmusic2.network.LocalAudioArtwork
 import com.bagas39.ytmusic2.network.YtmNetworkClient
 import java.io.ByteArrayOutputStream
 import java.util.concurrent.TimeUnit
@@ -23,10 +26,13 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
@@ -36,6 +42,9 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class SharedArtworkLoaderTest {
+
+    @get:Rule
+    val tempFolder = TemporaryFolder()
 
     private lateinit var server: MockWebServer
 
@@ -76,7 +85,7 @@ class SharedArtworkLoaderTest {
     }
 
     @Test
-    fun remoteArtwork_sharesSingleCoilCacheBetweenServiceAndAmbientOverlay() = runBlockingWithMainLooper {
+    fun remoteArtwork_sharesMemoryCacheWithNoStoreAcrossNotificationAndAmbientFor544And320() = runBlockingWithMainLooper {
         val context = RuntimeEnvironment.getApplication()
         val okHttp = OkHttpClient.Builder()
             .connectTimeout(5, TimeUnit.SECONDS)
@@ -85,28 +94,104 @@ class SharedArtworkLoaderTest {
         val sharedLoader = YtmNetworkClient.buildSharedImageLoader(context, okHttp)
         YtmNetworkClient.setImageLoaderForTest(sharedLoader)
 
-        val pngBytes = createPngBytes()
-        server.enqueue(
-            MockResponse()
-                .setResponseCode(200)
-                .addHeader("Content-Type", "image/png")
-                .addHeader("Cache-Control", "public, max-age=120")
-                .setBody(Buffer().write(pngBytes))
+        try {
+            var expectedTotalRequests = 0
+            for (dim in listOf(544, 320)) {
+                val pngBytes = createPngBytes(dim, dim)
+
+                // Direction 1: Notification -> Ambient (and verify MEMORY_CACHE directly with no-store)
+                server.enqueue(
+                    MockResponse()
+                        .setResponseCode(200)
+                        .addHeader("Content-Type", "image/png")
+                        .addHeader("Cache-Control", "no-store")
+                        .setBody(Buffer().write(pngBytes))
+                )
+                expectedTotalRequests++
+                val urlNotifFirst = server.url("/covers/notif_${dim}.png").toString()
+                val notifFirst = SharedArtworkLoader.loadNotificationArtwork(context, urlNotifFirst, sharedLoader)
+                assertNotNull(notifFirst.bitmap)
+                assertFalse(notifFirst.isTransientFailure)
+                assertEquals(DataSource.NETWORK, notifFirst.dataSource)
+
+                val ambientSecond = AmbientArtworkLoader.load(context, urlNotifFirst)
+                assertTrue(ambientSecond is AmbientArtworkState.Ready)
+                val ambientDirect = SharedArtworkLoader.loadBitmapInternal(
+                    context = context,
+                    source = urlNotifFirst,
+                    maxDimPx = SharedArtworkLoader.SHARED_ARTWORK_MAX_DIM_PX,
+                    imageLoader = sharedLoader
+                )
+                assertEquals(DataSource.MEMORY_CACHE, ambientDirect.dataSource)
+                val rawResult = sharedLoader.execute(
+                    SharedArtworkLoader.buildCoilRequest(
+                        context = context,
+                        data = urlNotifFirst,
+                        maxDimPx = SharedArtworkLoader.SHARED_ARTWORK_MAX_DIM_PX
+                    )
+                )
+                assertTrue(rawResult is SuccessResult)
+                assertEquals(DataSource.MEMORY_CACHE, (rawResult as SuccessResult).dataSource)
+                assertEquals(expectedTotalRequests, server.requestCount)
+
+                // Direction 2: Ambient -> Notification (with no-store proving RAM cache hit)
+                server.enqueue(
+                    MockResponse()
+                        .setResponseCode(200)
+                        .addHeader("Content-Type", "image/png")
+                        .addHeader("Cache-Control", "no-store")
+                        .setBody(Buffer().write(pngBytes))
+                )
+                expectedTotalRequests++
+                val urlAmbientFirst = server.url("/covers/ambient_${dim}.png").toString()
+                val ambientFirst = AmbientArtworkLoader.load(context, urlAmbientFirst)
+                assertTrue(ambientFirst is AmbientArtworkState.Ready)
+
+                val notifSecond = SharedArtworkLoader.loadNotificationArtwork(context, urlAmbientFirst, sharedLoader)
+                assertNotNull(notifSecond.bitmap)
+                assertEquals(DataSource.MEMORY_CACHE, notifSecond.dataSource)
+                assertEquals(expectedTotalRequests, server.requestCount)
+            }
+        } finally {
+            sharedLoader.shutdown()
+            okHttp.dispatcher.executorService.shutdown()
+            okHttp.connectionPool.evictAll()
+        }
+    }
+
+    @Test
+    fun localAudioArtworkKeyer_executesOffMainThread() = runBlockingWithMainLooper {
+        val context = RuntimeEnvironment.getApplication()
+        val okHttp = OkHttpClient.Builder().build()
+        val keyerThreadRef = AtomicReference<Thread?>(null)
+        val sharedLoader = YtmNetworkClient.buildSharedImageLoader(
+            context = context,
+            networkClient = okHttp,
+            keyerObserverForTest = { thread -> keyerThreadRef.set(thread) }
         )
+        val dummyAudio = tempFolder.newFile("Artist - Track.mp3").apply {
+            writeBytes(byteArrayOf(0, 1, 2, 3))
+        }
 
-        val coverUrl = server.url("/covers/hysteria.png").toString()
-
-        val serviceResult = SharedArtworkLoader.loadNotificationArtwork(context, coverUrl, sharedLoader)
-        assertNotNull(serviceResult.bitmap)
-        assertFalse(serviceResult.isTransientFailure)
-
-        val ambientState = AmbientArtworkLoader.load(context, coverUrl)
-        assertTrue(ambientState is AmbientArtworkState.Ready)
-        assertEquals(1, server.requestCount)
-
-        sharedLoader.shutdown()
-        okHttp.dispatcher.executorService.shutdown()
-        okHttp.connectionPool.evictAll()
+        try {
+            val request = SharedArtworkLoader.buildCoilRequest(
+                context = context,
+                data = LocalAudioArtwork(dummyAudio),
+                maxDimPx = SharedArtworkLoader.SHARED_ARTWORK_MAX_DIM_PX
+            )
+            sharedLoader.execute(request)
+            val observedThread = keyerThreadRef.get()
+            assertNotNull("Expected LocalAudioArtworkKeyer to be invoked", observedThread)
+            assertNotSame(
+                "LocalAudioArtworkKeyer must not perform disk I/O on Main thread",
+                Looper.getMainLooper().thread,
+                observedThread
+            )
+        } finally {
+            sharedLoader.shutdown()
+            okHttp.dispatcher.executorService.shutdown()
+            okHttp.connectionPool.evictAll()
+        }
     }
 
     @Test

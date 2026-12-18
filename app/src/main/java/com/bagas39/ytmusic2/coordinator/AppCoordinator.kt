@@ -381,8 +381,8 @@ class AppCoordinator(private val activity: AppCompatActivity) {
                     offlineFile: File?,
                     ignoreLocalCache: Boolean,
                     onResult: (com.bagas39.ytmusic2.lyrics.LyricsResult?) -> Unit
-                ) {
-                    LyricsRepository.getLyricsAsync(
+                ): Job {
+                    return LyricsRepository.getLyricsAsync(
                         title = title,
                         artist = artist,
                         durationMs = durationMs,
@@ -777,8 +777,8 @@ class AppCoordinator(private val activity: AppCompatActivity) {
                 override fun fetchAndSaveLyricsForFile(
                     file: File,
                     onResult: (com.bagas39.ytmusic2.lyrics.LyricsResult?) -> Unit
-                ) {
-                    LyricsRepository.getLyricsAsync(
+                ): Job {
+                    return LyricsRepository.getLyricsAsync(
                         title = file.nameWithoutExtension,
                         offlineFile = file,
                         ignoreLocalCache = true,

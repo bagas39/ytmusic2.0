@@ -565,12 +565,15 @@ class SongDownloader(
                             targetDir = FileUtils.getLyricsDir(),
                             mp3File = downloadedAudio
                         )
+                    } catch (e: CancellationException) {
+                        throw e
                     } catch (_: Exception) {}
                 } else {
                     cleanupOrphanedTempFiles(dir, preTempFiles)
                 }
             }
         } catch (e: Throwable) {
+            if (e is CancellationException) throw e
             if (errorMessage == null) {
                 errorMessage = e.message ?: "Kesalahan tidak diketahui"
             }

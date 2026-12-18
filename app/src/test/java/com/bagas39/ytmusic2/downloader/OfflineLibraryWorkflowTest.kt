@@ -11,7 +11,9 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
+import kotlinx.coroutines.CompletableJob
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
@@ -89,6 +91,8 @@ class OfflineLibraryWorkflowTest {
         var canRequestAllFiles = false
         var requestAllFilesResult = true
         var nextLyricsFetchResult: LyricsResult? = null
+        var autoDispatchLyricsFetch = true
+        val lyricsFetchJobs = mutableListOf<CompletableJob>()
 
         var requestStoragePermissionCount = 0
         var requestAllFilesCount = 0
@@ -103,11 +107,17 @@ class OfflineLibraryWorkflowTest {
         override fun getDownloadDirPath(): String = "/storage/emulated/0/Download/YTMusic2/Downloads"
         override fun hasLocalLyrics(file: File): Boolean = file.absolutePath in localLyricsPaths
 
-        override fun fetchAndSaveLyricsForFile(file: File, onResult: (LyricsResult?) -> Unit) {
-            if (nextLyricsFetchResult != null) {
-                localLyricsPaths.add(file.absolutePath)
+        override fun fetchAndSaveLyricsForFile(file: File, onResult: (LyricsResult?) -> Unit): Job {
+            val job = Job()
+            lyricsFetchJobs.add(job)
+            if (autoDispatchLyricsFetch) {
+                if (nextLyricsFetchResult != null) {
+                    localLyricsPaths.add(file.absolutePath)
+                }
+                onResult(nextLyricsFetchResult)
+                job.complete()
             }
-            onResult(nextLyricsFetchResult)
+            return job
         }
 
         override fun deleteSongAndCompanions(file: File): Boolean {
@@ -753,5 +763,36 @@ class OfflineLibraryWorkflowTest {
         } finally {
             workflow.destroy()
         }
+    }
+
+    @Test
+    fun destroy_cancelsActiveOfflineLyricsDownloadJobWithoutAffectingExternalJob() {
+        val downloader = FakeDownloadPort()
+        val track = File("offline/Test.mp3")
+        val storage = FakeStoragePort().apply {
+            offlineFiles = listOf(track)
+            autoDispatchLyricsFetch = false
+        }
+        val host = FakeHostPort()
+        val externalJob = Job()
+        val workflow = OfflineLibraryWorkflow(downloader, storage, host)
+
+        workflow.showOfflineFiles()
+        host.lastOfflineOnSelect!!.invoke(0)
+        host.lastFileActions!!.onDownloadLyrics()
+        val firstJob = storage.lyricsFetchJobs[0]
+        assertTrue(firstJob.isActive)
+        assertTrue(externalJob.isActive)
+
+        host.lastFileActions!!.onDownloadLyrics()
+        val secondJob = storage.lyricsFetchJobs[1]
+        assertTrue(firstJob.isCancelled)
+        assertTrue(secondJob.isActive)
+        assertTrue(externalJob.isActive)
+
+        workflow.destroy()
+        assertTrue(secondJob.isCancelled)
+        assertTrue(externalJob.isActive)
+        externalJob.complete()
     }
 }

@@ -49,7 +49,7 @@ interface OfflineLibraryStoragePort {
     fun getOfflineAudioFiles(): List<File>
     fun getDownloadDirPath(): String
     fun hasLocalLyrics(file: File): Boolean
-    fun fetchAndSaveLyricsForFile(file: File, onResult: (LyricsResult?) -> Unit)
+    fun fetchAndSaveLyricsForFile(file: File, onResult: (LyricsResult?) -> Unit): Job?
     fun deleteSongAndCompanions(file: File): Boolean
     fun deleteLocalLyrics(file: File): Boolean
     fun cleanupStrayThumbnailsAsync()
@@ -134,6 +134,7 @@ class OfflineLibraryWorkflow(
     private val workflowJob = SupervisorJob(scope.coroutineContext[Job])
     private val workflowScope = CoroutineScope(scope.coroutineContext + workflowJob + mainDispatcher)
     private var showOfflineFilesJob: Job? = null
+    private var activeLyricsDownloadJob: Job? = null
     private var isSmartDownloadDialogShowing: Boolean = false
     private var pendingSmartDownloadCandidate: AutoDownloadCandidate? = null
     private val inFlightSmartDownloadCheckKeys = mutableSetOf<String>()
@@ -337,6 +338,8 @@ class OfflineLibraryWorkflow(
     fun destroy() {
         destroyed = true
         showOfflineFilesJob = null
+        activeLyricsDownloadJob?.cancel()
+        activeLyricsDownloadJob = null
         workflowJob.cancel()
         pendingSmartDownloadCandidate = null
         inFlightSmartDownloadCheckKeys.clear()
@@ -458,7 +461,8 @@ class OfflineLibraryWorkflow(
                     if (host.isUiActive()) {
                         host.showToast("Mencari lirik untuk ${file.nameWithoutExtension}...")
                     }
-                    storage.fetchAndSaveLyricsForFile(file) { result ->
+                    activeLyricsDownloadJob?.cancel()
+                    activeLyricsDownloadJob = storage.fetchAndSaveLyricsForFile(file) { result ->
                         if (destroyed || !host.isUiActive()) {
                             return@fetchAndSaveLyricsForFile
                         }

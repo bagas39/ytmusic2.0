@@ -1,6 +1,8 @@
 package com.bagas39.ytmusic2.lyrics
 
 import com.bagas39.ytmusic2.ui.view.LyricsUiState
+import kotlinx.coroutines.CompletableJob
+import kotlinx.coroutines.Job
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -23,6 +25,7 @@ class SyncedLyricsSessionTest {
         val localResults = mutableMapOf<String, LyricsResult>()
         val remoteResults = mutableMapOf<String, LyricsResult>()
         val fetchCalls = mutableListOf<FetchCall>()
+        val fetchJobs = mutableListOf<CompletableJob>()
         var autoDispatch = true
 
         override fun sanitizeTitleAndArtist(rawTitle: String, rawArtist: String): Pair<String, String> =
@@ -38,7 +41,7 @@ class SyncedLyricsSessionTest {
             offlineFile: File?,
             ignoreLocalCache: Boolean,
             onResult: (LyricsResult?) -> Unit
-        ) {
+        ): Job {
             val call = FetchCall(
                 title = title,
                 artist = artist,
@@ -47,11 +50,15 @@ class SyncedLyricsSessionTest {
                 ignoreLocalCache = ignoreLocalCache,
                 callback = onResult
             )
+            val job = Job()
             fetchCalls.add(call)
+            fetchJobs.add(job)
             if (autoDispatch) {
                 val resolved = resolveDefault(call)
                 onResult(resolved)
+                job.complete()
             }
+            return job
         }
 
         fun dispatchCall(index: Int, result: LyricsResult? = resolveDefault(fetchCalls[index])) {
@@ -503,5 +510,31 @@ class SyncedLyricsSessionTest {
         data.dispatchCall(0, sampleLyrics())
 
         assertEquals(countBeforeDestroy, surface.uiStates.size)
+    }
+
+    @Test
+    fun sessionRequests_cancelOnlyOwnPreviousJobWithoutTouchingExternalJob() {
+        val data = FakeDataPort().apply { autoDispatch = false }
+        val surface = FakeSurfacePort().apply {
+            track = LyricsTrackContext(title = "Lagu A", artist = "Artis A", durationMs = 180_000L)
+        }
+        val externalJob = Job()
+        val session = SyncedLyricsSession(data, surface)
+
+        session.onSurfaceOpened()
+        val firstJob = data.fetchJobs[0]
+        assertTrue(firstJob.isActive)
+        assertTrue(externalJob.isActive)
+
+        session.searchCustomQuery("Query B", "Artis B")
+        val secondJob = data.fetchJobs[1]
+        assertTrue(firstJob.isCancelled)
+        assertTrue(secondJob.isActive)
+        assertTrue(externalJob.isActive)
+
+        session.destroy()
+        assertTrue(secondJob.isCancelled)
+        assertTrue(externalJob.isActive)
+        externalJob.complete()
     }
 }

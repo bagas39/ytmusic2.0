@@ -1,6 +1,5 @@
 package com.bagas39.ytmusic2.lyrics
 
-import android.content.Context
 import android.media.MediaMetadataRetriever
 import com.bagas39.ytmusic2.network.YtmNetworkClient
 import com.bagas39.ytmusic2.util.FileUtils
@@ -13,7 +12,6 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
@@ -462,10 +460,9 @@ object LyricsRepository {
     private const val DURATION_REVALIDATE_TOLERANCE_MS = 2500L
     private const val MEMORY_CACHE_MAX_ENTRIES = 20
 
-    private val fetchLock = Any()
     private val fetchScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private var activeAsyncJob: Job? = null
-    private val remoteClient = LyricsRemoteClient()
+    @Volatile
+    private var remoteClient = LyricsRemoteClient()
 
     private val memoryCache = object : LinkedHashMap<String, LyricsResult>(24, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, LyricsResult>?): Boolean {
@@ -476,15 +473,11 @@ object LyricsRepository {
     private val INVALID_FILENAME_REGEX = Regex("""[\\/:*?"<>|\u0000-\u001f]""")
     private val NETEASE_WORD_TIMING_REGEX = Regex("""^\[\d+,\d+]""", RegexOption.MULTILINE)
 
-    fun init(context: Context) {
-        YtmNetworkClient.init(context)
+    internal fun setRemoteClientForTest(client: LyricsRemoteClient?) {
+        remoteClient = client ?: LyricsRemoteClient()
     }
 
     fun cancelActiveRequests() {
-        synchronized(fetchLock) {
-            activeAsyncJob?.cancel()
-            activeAsyncJob = null
-        }
         fetchScope.coroutineContext.cancelChildren()
     }
 
@@ -563,8 +556,8 @@ object LyricsRepository {
     internal fun companionAndLegacyLrcFiles(audioFile: File, lyricsDir: File): List<File> {
         val baseName = audioFile.nameWithoutExtension
         val primary = File(lyricsDir, "$baseName.lrc")
-        val legacySibling = File(audioFile.parentFile ?: FileUtils.getDownloadDir(), "$baseName.lrc")
-        return listOf(primary, legacySibling).distinctBy { it.absolutePath }
+        val legacySibling = audioFile.parentFile?.let { File(it, "$baseName.lrc") }
+        return listOfNotNull(primary, legacySibling).distinctBy { it.absolutePath }
     }
 
     internal fun hasLocalLyricsFiles(audioFile: File, lyricsDir: File): Boolean {
@@ -584,7 +577,7 @@ object LyricsRepository {
 
     internal fun evictMemoryCacheForTrack(rawTitle: String, rawArtist: String = "") {
         val (cleanTitle, cleanArtist) = sanitizeTitleAndArtist(rawTitle, rawArtist)
-        val normTitle = normalizeForMatch(cleanTitle)
+        val normTitle = normalizeForMatch(cleanTitle.ifBlank { rawTitle })
         val normArtist = normalizeForMatch(cleanArtist)
         if (normTitle.isEmpty()) return
         val expectedPrefix = "$normTitle|$normArtist|"
@@ -695,31 +688,27 @@ object LyricsRepository {
         offlineFile: File? = null,
         ignoreLocalCache: Boolean = false,
         onResult: (LyricsResult?) -> Unit
-    ) {
+    ): Job {
         if (title.isBlank() && offlineFile == null) {
-            fetchScope.launch(Dispatchers.Main.immediate) {
+            return fetchScope.launch(Dispatchers.Main.immediate) {
                 onResult(null)
             }
-            return
         }
 
         val effectiveTitle = title.ifBlank { offlineFile?.nameWithoutExtension.orEmpty() }
         val (cleanTitle, cleanArtist) = sanitizeTitleAndArtist(effectiveTitle, artist)
 
-        synchronized(fetchLock) {
-            activeAsyncJob?.cancel()
-            activeAsyncJob = fetchScope.launch {
-                val result = resolveLyricsSuspend(
-                    effectiveTitle = effectiveTitle,
-                    cleanTitle = cleanTitle,
-                    cleanArtist = cleanArtist,
-                    durationMs = durationMs,
-                    offlineFile = offlineFile,
-                    ignoreLocalCache = ignoreLocalCache
-                )
-                withContext(Dispatchers.Main.immediate) {
-                    onResult(result)
-                }
+        return fetchScope.launch {
+            val result = resolveLyricsSuspend(
+                effectiveTitle = effectiveTitle,
+                cleanTitle = cleanTitle,
+                cleanArtist = cleanArtist,
+                durationMs = durationMs,
+                offlineFile = offlineFile,
+                ignoreLocalCache = ignoreLocalCache
+            )
+            withContext(Dispatchers.Main.immediate) {
+                onResult(result)
             }
         }
     }
@@ -819,30 +808,28 @@ object LyricsRepository {
         }
     }
 
-    fun downloadAndSaveLrcForOfflineSong(
+    suspend fun downloadAndSaveLrcForOfflineSong(
         title: String,
         artist: String = "",
         targetDir: File = FileUtils.getLyricsDir(),
         mp3File: File? = null,
         durationMs: Long = 0L
-    ): File? {
+    ): File? = withContext(Dispatchers.IO) {
         val effectiveTitle = title.ifBlank { mp3File?.nameWithoutExtension.orEmpty() }
-        if (effectiveTitle.isBlank()) return null
+        if (effectiveTitle.isBlank()) return@withContext null
 
         val resolvedDurationMs = if (durationMs > 0L) durationMs else extractAudioDurationMs(mp3File)
         val (cleanTitle, cleanArtist) = sanitizeTitleAndArtist(effectiveTitle, artist)
         val cacheKey = buildCacheKey(cleanTitle, cleanArtist, resolvedDurationMs)
 
         val result = getCachedLyrics(cacheKey)
-            ?: runBlocking(Dispatchers.IO) {
-                remoteClient.fetchLyricsWithFallbacks(cleanTitle, cleanArtist, resolvedDurationMs)
-            }?.also {
+            ?: remoteClient.fetchLyricsWithFallbacks(cleanTitle, cleanArtist, resolvedDurationMs)?.also {
                 putCachedLyrics(cacheKey, it)
             }
-            ?: return null
+            ?: return@withContext null
 
         val contentToSave = formatLrcWithDurationTag(result.rawLrc, resolvedDurationMs)
-        if (contentToSave.isEmpty()) return null
+        if (contentToSave.isEmpty()) return@withContext null
 
         val targetFile = if (mp3File != null) {
             FileUtils.getCompanionLrcFile(mp3File)
@@ -851,7 +838,7 @@ object LyricsRepository {
             File(targetDir, "$safeBaseName.lrc")
         }
 
-        return if (saveLrcToFile(contentToSave, targetFile)) targetFile else null
+        if (saveLrcToFile(contentToSave, targetFile)) targetFile else null
     }
 
     internal fun isNeteaseWordTimingMarkup(raw: String): Boolean {

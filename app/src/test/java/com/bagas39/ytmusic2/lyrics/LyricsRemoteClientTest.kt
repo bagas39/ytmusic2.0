@@ -1,12 +1,20 @@
 package com.bagas39.ytmusic2.lyrics
 
 import com.bagas39.ytmusic2.network.YtmNetworkClient
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.system.measureTimeMillis
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.setMain
 import okhttp3.Cache
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.Dispatcher
@@ -226,5 +234,147 @@ class LyricsRemoteClientTest {
         assertNotNull(server.takeRequest(100, TimeUnit.MILLISECONDS))
         assertTrue("Expected fast cancellation under 1500ms, took ${elapsed}ms", elapsed < 1500L)
         assertTrue(thrown is CancellationException)
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun getLyricsAsync_parallelCallersDoNotCancelEachOther(): Unit = runBlocking {
+        Dispatchers.setMain(UnconfinedTestDispatcher())
+        LyricsRepository.setRemoteClientForTest(createClient())
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val path = request.path.orEmpty()
+                return when {
+                    path.contains("Alpha") -> MockResponse()
+                        .setResponseCode(200)
+                        .setBodyDelay(250, TimeUnit.MILLISECONDS)
+                        .setBody("""[{"trackName":"Alpha","artistName":"BandA","duration":200.0,"syncedLyrics":"[00:05.00] First track"}]""")
+                    path.contains("Beta") -> MockResponse()
+                        .setResponseCode(200)
+                        .setBody("""[{"trackName":"Beta","artistName":"BandB","duration":200.0,"syncedLyrics":"[00:05.00] Second track"}]""")
+                    else -> MockResponse().setResponseCode(404)
+                }
+            }
+        }
+
+        try {
+            val latch = CountDownLatch(2)
+            val resultA = AtomicReference<LyricsResult?>(null)
+            val resultB = AtomicReference<LyricsResult?>(null)
+
+            LyricsRepository.getLyricsAsync("Alpha", "BandA", 200_000L, ignoreLocalCache = true) {
+                resultA.set(it)
+                latch.countDown()
+            }
+            LyricsRepository.getLyricsAsync("Beta", "BandB", 200_000L, ignoreLocalCache = true) {
+                resultB.set(it)
+                latch.countDown()
+            }
+
+            assertTrue("Expected both parallel requests to complete", latch.await(5, TimeUnit.SECONDS))
+            assertEquals("First track", resultA.get()?.lines?.firstOrNull()?.text)
+            assertEquals("Second track", resultB.get()?.lines?.firstOrNull()?.text)
+        } finally {
+            LyricsRepository.cancelActiveRequests()
+            LyricsRepository.setRemoteClientForTest(null)
+            LyricsRepository.evictMemoryCacheForTrack("Alpha", "BandA")
+            LyricsRepository.evictMemoryCacheForTrack("Beta", "BandB")
+            Dispatchers.resetMain()
+        }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun getLyricsAsync_cancellingOneJobLeavesParallelJobIntact(): Unit = runBlocking {
+        Dispatchers.setMain(UnconfinedTestDispatcher())
+        LyricsRepository.setRemoteClientForTest(createClient())
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val path = request.path.orEmpty()
+                return when {
+                    path.contains("SlowCancel") -> MockResponse()
+                        .setResponseCode(200)
+                        .setBodyDelay(3, TimeUnit.SECONDS)
+                        .setBody("""[{"trackName":"SlowCancel","artistName":"ArtistX","duration":200.0,"syncedLyrics":"[00:05.00] Cancelled"}]""")
+                    path.contains("Keeper") -> MockResponse()
+                        .setResponseCode(200)
+                        .setBodyDelay(200, TimeUnit.MILLISECONDS)
+                        .setBody("""[{"trackName":"Keeper","artistName":"ArtistY","duration":200.0,"syncedLyrics":"[00:05.00] Survived"}]""")
+                    else -> MockResponse().setResponseCode(404)
+                }
+            }
+        }
+
+        try {
+            val cancelledCalled = AtomicBoolean(false)
+            val keeperLatch = CountDownLatch(1)
+            val keeperResult = AtomicReference<LyricsResult?>(null)
+
+            val cancelledJob = LyricsRepository.getLyricsAsync("SlowCancel", "ArtistX", 200_000L, ignoreLocalCache = true) {
+                cancelledCalled.set(true)
+            }
+            val keeperJob = LyricsRepository.getLyricsAsync("Keeper", "ArtistY", 200_000L, ignoreLocalCache = true) {
+                keeperResult.set(it)
+                keeperLatch.countDown()
+            }
+
+            delay(80L)
+            cancelledJob.cancel()
+            cancelledJob.join()
+
+            assertTrue(cancelledJob.isCancelled)
+            assertFalse(cancelledCalled.get())
+            assertTrue("Expected sibling job to finish cleanly", keeperLatch.await(5, TimeUnit.SECONDS))
+            assertFalse(keeperJob.isCancelled)
+            assertEquals("Survived", keeperResult.get()?.lines?.firstOrNull()?.text)
+        } finally {
+            LyricsRepository.cancelActiveRequests()
+            LyricsRepository.setRemoteClientForTest(null)
+            LyricsRepository.evictMemoryCacheForTrack("SlowCancel", "ArtistX")
+            LyricsRepository.evictMemoryCacheForTrack("Keeper", "ArtistY")
+            Dispatchers.resetMain()
+        }
+    }
+
+    @Test
+    fun downloadAndSaveLrcForOfflineSong_stopsPromptlyOnCallerCancel(): Unit = runBlocking {
+        LyricsRepository.setRemoteClientForTest(createClient())
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBodyDelay(3, TimeUnit.SECONDS)
+                .setBody("""[{"trackName":"SlowOffline","artistName":"ArtistZ","duration":180.0,"syncedLyrics":"[00:01.00] Line"}]""")
+        )
+        val targetDir = tempFolder.newFolder("offline_lrc_cancel")
+        var thrown: Throwable? = null
+
+        try {
+            val elapsed = measureTimeMillis {
+                val job = async {
+                    try {
+                        LyricsRepository.downloadAndSaveLrcForOfflineSong(
+                            title = "SlowOffline",
+                            artist = "ArtistZ",
+                            targetDir = targetDir,
+                            mp3File = null,
+                            durationMs = 180_000L
+                        )
+                    } catch (c: CancellationException) {
+                        thrown = c
+                        throw c
+                    }
+                }
+                delay(80L)
+                job.cancel()
+                job.join()
+            }
+
+            assertTrue("Expected fast cancellation under 1500ms, took ${elapsed}ms", elapsed < 1500L)
+            assertTrue(thrown is CancellationException)
+            assertTrue(targetDir.listFiles().orEmpty().isEmpty())
+        } finally {
+            LyricsRepository.setRemoteClientForTest(null)
+            LyricsRepository.evictMemoryCacheForTrack("SlowOffline", "ArtistZ")
+        }
     }
 }

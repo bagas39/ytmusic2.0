@@ -2,6 +2,7 @@ package com.bagas39.ytmusic2.lyrics
 
 import com.bagas39.ytmusic2.ui.view.LyricsUiState
 import java.io.File
+import kotlinx.coroutines.Job
 
 data class LyricsTrackContext(
     val title: String,
@@ -39,7 +40,7 @@ interface LyricsDataPort {
         offlineFile: File?,
         ignoreLocalCache: Boolean,
         onResult: (LyricsResult?) -> Unit
-    )
+    ): Job?
 }
 
 interface LyricsSurfacePort {
@@ -65,6 +66,7 @@ class SyncedLyricsSession(
     private var lastLoadedReady: Boolean = false
     private var lastLoadedIsManual: Boolean = false
     private var requestSeq: Long = 0L
+    private var activeFetchJob: Job? = null
     private var destroyed: Boolean = false
 
     fun syncTrackMeta() {
@@ -140,7 +142,8 @@ class SyncedLyricsSession(
         lastLoadedIsManual = true
         surface.setUiState(LyricsUiState.Loading(trimmedTitle, trimmedArtist))
 
-        data.fetchLyricsAsync(
+        activeFetchJob?.cancel()
+        activeFetchJob = data.fetchLyricsAsync(
             title = trimmedTitle,
             artist = trimmedArtist,
             durationMs = durationMs,
@@ -215,6 +218,8 @@ class SyncedLyricsSession(
                 )
             }
         } else if (trackChanged || switchedFromOffline) {
+            activeFetchJob?.cancel()
+            activeFetchJob = null
             ++requestSeq
         }
     }
@@ -248,6 +253,8 @@ class SyncedLyricsSession(
                 fallbackToLocalOnMiss = false
             )
         } else {
+            activeFetchJob?.cancel()
+            activeFetchJob = null
             ++requestSeq
         }
     }
@@ -313,6 +320,8 @@ class SyncedLyricsSession(
 
     fun destroy() {
         destroyed = true
+        activeFetchJob?.cancel()
+        activeFetchJob = null
         ++requestSeq
     }
 
@@ -367,7 +376,8 @@ class SyncedLyricsSession(
         }
 
         val ignoreLocalCache = forceRefresh || needsDurationUpgrade
-        data.fetchLyricsAsync(
+        activeFetchJob?.cancel()
+        activeFetchJob = data.fetchLyricsAsync(
             title = rawTitle,
             artist = rawArtist,
             durationMs = durationMs,
@@ -398,7 +408,7 @@ class SyncedLyricsSession(
                 data.hasLocalLyrics(offlineFile)
             ) {
                 val fallbackRequestId = ++requestSeq
-                data.fetchLyricsAsync(
+                activeFetchJob = data.fetchLyricsAsync(
                     title = rawTitle,
                     artist = rawArtist,
                     durationMs = durationMs,
@@ -453,6 +463,8 @@ class SyncedLyricsSession(
     }
 
     private fun resetCacheAndInvalidatePending() {
+        activeFetchJob?.cancel()
+        activeFetchJob = null
         ++requestSeq
         lastLoadedTrackKey = ""
         lastLoadedDurationSec = 0L
