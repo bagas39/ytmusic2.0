@@ -13,7 +13,7 @@
 </p>
 
 <p>
-  <a href="https://github.com/bagas39/ytmusic2.0/releases/latest"><img src="https://img.shields.io/badge/Download%20Latest%20APK-v1.3.4-D4002A?labelColor=181818&style=for-the-badge&logo=android&logoColor=white" alt="Download Latest APK v1.3.4"></a>
+  <a href="https://github.com/bagas39/ytmusic2.0/releases/latest"><img src="https://img.shields.io/badge/Download%20Latest%20APK-v1.3.5-D4002A?labelColor=181818&style=for-the-badge&logo=android&logoColor=white" alt="Download Latest APK v1.3.5"></a>
 </p>
 
 <p>
@@ -33,13 +33,13 @@
 
 ## What is YTMusic 2.0?
 
-**YTMusic 2.0** (`v1.3.4`) is an open-source Android and Android TV YouTube Music player built for devices running Android 7.0 Nougat (API 24) through Android 17 (API 37). It combines a Chromium `KeepAliveWebView` runtime with a native Android foreground playback service and an embedded `yt-dlp` plus `FFmpeg` pipeline, allowing continuous screen-off listening, ad skipping, real-time synced `.lrc` karaoke lyrics, local MP3 extraction, Audio FX processing, local listening analytics, and a full-screen `#000000` OLED Ambient & Car Mode without root access or a mandatory Google login.
+**YTMusic 2.0** (`v1.3.5`) is an open-source Android and Android TV YouTube Music player built for devices running Android 7.0 Nougat (API 24) through Android 17 (API 37). It combines a Chromium `KeepAliveWebView` runtime with a native Android foreground playback service and an embedded `yt-dlp` plus `FFmpeg` pipeline, allowing continuous screen-off listening, ad skipping, real-time synced `.lrc` karaoke lyrics, local MP3 extraction, Audio FX processing, local Room SQLite listening analytics, and a full-screen `#000000` OLED Ambient & Car Mode without root access or a mandatory Google login.
 
 ### Quick Facts
 
 | Specification | Detail |
 | :--- | :--- |
-| Current Release | `v1.3.4` (`versionCode 10`) |
+| Current Release | `v1.3.5` (`versionCode 11`) |
 | Supported Platforms | Android 7.0+ (`minSdk 24`, `targetSdk 34`, `compileSdk 36`) and Android TV |
 | Supported ABIs | `armeabi-v7a`, `arm64-v8a`, `x86`, `x86_64` |
 | Root or Google Account | Not required (Google sign-in is optional for personal playlists) |
@@ -94,11 +94,11 @@
   <tr>
     <td width="50%" valign="top">
       <h3>Background Playback &amp; Ad Skipping</h3>
-      <p>Keeps WebView audio running with the screen locked via <code>PARTIAL_WAKE_LOCK</code>, strips ad payloads from <code>/youtubei/v1/player</code> responses, locks streams to 144p in Audio-Only mode, offers 4 audio bitrate tiers, and injects a Previous button into the mobile web mini player.</p>
+      <p>Keeps WebView audio running with the screen locked via <code>RENDERER_PRIORITY_IMPORTANT</code>, CPU <code>PARTIAL_WAKE_LOCK</code>, and high-performance Wi-Fi locks, strips ad payloads from <code>/youtubei/v1/player</code> responses, locks streams to 144p in Audio-Only mode, offers 4 audio bitrate tiers, and injects a Previous button into the mobile web mini player.</p>
     </td>
     <td width="50%" valign="top">
       <h3>Synced Karaoke Lyrics</h3>
-      <p>Displays time-synced <code>.lrc</code> lyrics anchored to live online or offline playback progress with tap-to-seek, auto-scroll pause on manual scrolling, inline search, and lookup across LRCLIB, NetEase, KuGou, and Lyrics.ovh.</p>
+      <p>Displays time-synced <code>.lrc</code> lyrics anchored to live online or offline playback progress with tap-to-seek, auto-scroll pause on manual scrolling, inline search, offline fallback recovery, and OkHttp-cached lookup across LRCLIB, NetEase, KuGou, and Lyrics.ovh.</p>
     </td>
   </tr>
   <tr>
@@ -114,7 +114,7 @@
   <tr>
     <td width="50%" valign="top">
       <h3>Local Wrapped &amp; Smart Auto-Download</h3>
-      <p>Tracks play counts, listening hours, Top 5 songs and artists (7-day and all-time windows), and YTM Shield ad savings in local JSON storage. Smart Auto-Download triggers on the fourth play in <code>Suggest</code>, <code>Automatic</code>, or <code>Off</code> mode.</p>
+      <p>Tracks play counts, listening hours, Top 5 songs and artists (7-day and all-time windows), and YTM Shield ad savings in local Room SQLite storage (with automatic one-time migration from earlier versions). Smart Auto-Download triggers on the fourth play in <code>Suggest</code>, <code>Automatic</code>, or <code>Off</code> mode.</p>
     </td>
     <td width="50%" valign="top">
       <h3>OLED Ambient &amp; Car Mode</h3>
@@ -135,7 +135,7 @@
 
 YTMusic 2.0 unlocks background playback, local MP3 downloading, synced `.lrc` lyrics, Audio FX presets, and an AMOLED Ambient & Car Mode on free accounts without modifying system partitions or requiring a subscription.
 
-| Capability | Official YouTube Music (Free) | Official YouTube Music (Premium) | YTMusic 2.0 (`v1.3.4`) |
+| Capability | Official YouTube Music (Free) | Official YouTube Music (Premium) | YTMusic 2.0 (`v1.3.5`) |
 | :--- | :--- | :--- | :--- |
 | Screen-off background playback | No | Yes | Yes (Foreground service + WakeLock) |
 | Ad-free streaming | No | Yes | Yes (`fetch` sanitization + observer skip) |
@@ -156,7 +156,7 @@ YTMusic 2.0 unlocks background playback, local MP3 downloading, synced `.lrc` ly
 ## How to Install YTMusic 2.0 on Android
 
 1. Open the [GitHub Releases](https://github.com/bagas39/ytmusic2.0/releases) page on your Android phone, tablet, or Android TV.
-2. Download `app-release.apk` (or `app-debug.apk`) from the latest release assets.
+2. Download the matching split APK for your device (for example `YTMusic2.0-v1.3.5-arm64-v8a.apk` on modern 64-bit phones, or `YTMusic2.0-v1.3.5-universal.apk` if unsure) and optionally verify it against `SHA256SUMS.txt`.
 3. Tap the downloaded APK and grant **Install Unknown Apps** permission to your browser or file manager if requested.
 4. Launch YTMusic 2.0, start any track or sign in optionally, and grant notification or storage permissions when saving songs offline.
 
@@ -167,13 +167,13 @@ YTMusic 2.0 unlocks background playback, local MP3 downloading, synced `.lrc` ly
 
 ## Architecture and How It Works
 
-YTMusic 2.0 routes WebView and offline playback, extraction workflows, lyrics sessions, DSP audio effects, and local stats through `AppCoordinator` over focused domain modules (`PlaybackSession`, `SyncedLyricsSession`, `OfflineLibraryWorkflow`) and isolated WebView script modules, while `PlayerUiStateStore` feeds immutable state to Compose views via `PlayerViewController` and shared `ui/components/`.
+YTMusic 2.0 routes WebView and offline playback, extraction workflows, lyrics sessions, DSP audio effects, and local stats through `AppCoordinator` over focused domain modules (`PlaybackSession`, `SyncedLyricsSession`, `OfflineLibraryWorkflow`) and isolated WebView script modules. Persistence, networking, and image loading run asynchronously via Coroutines over Room SQLite (`YtmDatabase`), Jetpack DataStore (`AppPreferencesRepository`), OkHttp + `kotlinx.serialization` (`YtmNetworkClient`), and a shared Coil artwork cache (`SharedArtworkLoader`), while `PlayerUiViewModel` and `PlayerUiStateStore` feed immutable `StateFlow` state to Compose views via `PlayerViewController` and shared `ui/components/`.
 
 ```mermaid
 flowchart TB
     subgraph Host["Activity & Background Service"]
         Main["MainActivity"]
-        Svc["MusicBackgroundService"]
+        Svc["MusicBackgroundService & BackgroundLockController"]
     end
 
     Coord["AppCoordinator"]
@@ -190,6 +190,12 @@ flowchart TB
         FxStat["AudioFxManager & ListeningStatsManager"]
     end
 
+    subgraph Infra["Persistence, Network & Artwork"]
+        Db["Room SQLite (YtmDatabase) & DataStore"]
+        Net["YtmNetworkClient (OkHttp, Serialization, Coil)"]
+        Art["SharedArtworkLoader"]
+    end
+
     Coord --> Play
     Play --> Web
     Play --> Off
@@ -197,17 +203,21 @@ flowchart TB
     Coord --> Dl
     Coord --> Media
     Coord --> FxStat
+    FxStat --> Db
+    Lyr --> Net
+    Svc --> Art
+    Art --> Net
 
     subgraph UI["Compose UI & Dialogs"]
-        Store["PlayerUiStateStore (PlayerUiState)"]
+        Vm["PlayerUiViewModel & PlayerUiStateStore"]
         Ctrl["PlayerViewController"]
         Views["ControlDockView, 5 Sheets & OledAmbientModeOverlay"]
         Comp["ui/components (YtmSheetScaffold, YtmSeekSlider, TvFocus)"]
         Dlg["AppDialogManager"]
     end
 
-    Coord --> Store
-    Store --> Ctrl
+    Coord --> Vm
+    Vm --> Ctrl
     Ctrl --> Views
     Views --> Comp
     Coord --> Dlg
@@ -215,29 +225,46 @@ flowchart TB
 
 ### Core Engineering Mechanisms
 
-1. **Visibility suppression and foreground anchoring**: `KeepAliveWebView` overrides `onWindowVisibilityChanged` and reports `View.VISIBLE` to Chromium even while locked. `MainActivity` omits `webView.onPause()` and `webView.pauseTimers()` during background transitions, while `MusicBackgroundService` holds a foreground media notification and `PARTIAL_WAKE_LOCK` with `stopWithTask="false"`.
+1. **Screen-off playback resilience**: `YtmWebManager` sets `WebView.RENDERER_PRIORITY_IMPORTANT` on API 26+, `KeepAliveWebView` suppresses hidden visibility across `onWindowVisibilityChanged`, `dispatchWindowVisibilityChanged`, and `onVisibilityChanged` until teardown, `MainActivity` omits `webView.onPause()` / `webView.pauseTimers()` during background transitions, and `MusicBackgroundService` holds a foreground media notification alongside CPU `PARTIAL_WAKE_LOCK` and `WifiManager.WIFI_MODE_FULL_HIGH_PERF` across transient pauses via a 30-second grace controller (`BackgroundLockController`).
 2. **ES5 payload sanitization and offline isolation**: `YtmWebManager` delegates its ES5/Chromium 51 hooks and offline fallback card to dedicated script modules (`YtmAdInterceptionScript`, `YtmOfflineErrorPage`, and sibling modules under `webview/`), stripping `adPlacements`, `playerAds`, and `adSlots` from `/youtubei/v1/player` responses and isolating main-frame network errors (`ERROR_HOST_LOOKUP`, `ERROR_CONNECT`, `ERROR_TIMEOUT`, `ERROR_IO`) with a local retry and offline playback page (`baseUrl = null`).
-3. **Host-window AMOLED overlay**: Selecting **Ambient & Car Mode** renders `OledAmbientModeOverlay` in an edge-to-edge `ComposeView` layer directly inside `MainActivity` rather than a floating dialog, trapping D-Pad focus cleanly while keeping `KeepAliveWebView` audio uninterrupted across portrait and landscape rotations.
+3. **Host-window AMOLED overlay and shared Coil cache**: Selecting **Ambient & Car Mode** renders `OledAmbientModeOverlay` in an edge-to-edge `ComposeView` layer directly inside `MainActivity` rather than a floating dialog, trapping D-Pad focus cleanly while keeping `KeepAliveWebView` audio uninterrupted across portrait and landscape rotations. Both Ambient Mode and notification metadata share one Coil RAM and disk cache through `SharedArtworkLoader` (`544px`, `Precision.INEXACT`) with off-main-thread local cover keying (`Dispatchers.IO`).
 
 <details>
-<summary>Browse full Kotlin source tree (52 files)</summary>
+<summary>Browse full Kotlin source tree (66 files)</summary>
 
 ```text
 app/src/main/java/com/bagas39/ytmusic2/
 ├── MainActivity.kt                      # Host activity, window theme, predictive back, and media/TV key dispatch
 ├── KeepAliveWebView.kt                  # Chromium visibility override and text-selection safeguard
-├── MusicBackgroundService.kt            # Foreground service, CPU wake lock, MediaSessionCompat, noisy-audio pause
-│
-├── coordinator/
-│   └── AppCoordinator.kt                # Lifecycle and domain orchestrator connecting Host, Domain, and UI layers
+├── MusicBackgroundService.kt            # Foreground service, CPU/Wi-Fi locks, MediaSessionCompat, noisy-audio pause
 │
 ├── ambient/
-│   ├── AmbientArtworkLoader.kt          # Async cover image loader (HTTPS + local Covers/ID3) with LruCache
+│   ├── AmbientArtworkLoader.kt          # Suspending Ambient Mode artwork facade backed by SharedArtworkLoader
 │   └── AmbientModeModels.kt             # Burn-in 45s 9-point pixel shift calculator and ambient lyric resolver
+│
+├── artwork/
+│   └── SharedArtworkLoader.kt           # Shared Coil RAM/disk artwork pipeline for Notification and Ambient Mode
 │
 ├── audiofx/
 │   ├── AudioFxManager.kt                # Equalizer, BassBoost, Normalizer, Nightcore/Slowed controller
 │   └── AudioFxModels.kt                 # EQ bands, speed/pitch bounds, and preset models
+│
+├── coordinator/
+│   └── AppCoordinator.kt                # Lifecycle and domain orchestrator connecting Host, Domain, and UI layers
+│
+├── data/
+│   ├── local/
+│   │   ├── db/
+│   │   │   ├── ListeningStatsDao.kt     # Room DAO for play events, ad skip events, and stats metadata
+│   │   │   ├── TrackDao.kt              # Room DAO for unified online/offline track identity and metadata
+│   │   │   ├── YtmDatabase.kt           # Room SQLite database (ytmusic_local.db) with exported schemas
+│   │   │   └── YtmEntities.kt           # Room entities for tracks, play events, ad events, and meta
+│   │   ├── ListeningStatsRoomRepository.kt # Room stats repository with one-time legacy TSV migration
+│   │   ├── OfflineTrackMetadataResolver.kt # Async ID3/filename artist & duration resolver cached in Room
+│   │   └── TrackIdentity.kt             # Canonical online/offline track identity and matching keys
+│   └── preferences/
+│       ├── AppPreferencesRepository.kt  # Centralized Jetpack DataStore settings repository + legacy migration
+│       └── AppSettings.kt               # Typed DataStore preference keys and immutable AppSettings snapshot
 │
 ├── downloader/
 │   ├── DownloadTask.kt                  # FIFO download queue item model
@@ -247,20 +274,25 @@ app/src/main/java/com/bagas39/ytmusic2/
 ├── lyrics/
 │   ├── LrcParser.kt                     # Synchronized [mm:ss.xx] parser and active line index finder
 │   ├── LyricLine.kt                     # Lyric line and query result data classes
+│   ├── LyricsApiModels.kt               # kotlinx.serialization DTO models and provider endpoint config
 │   ├── LyricsMatcher.kt                 # Duration-aware track title and artist similarity matcher
-│   ├── LyricsRepository.kt              # Multi-provider lyrics client (LRCLIB, NetEase, KuGou, Lyrics.ovh) + .lrc cache
+│   ├── LyricsRepository.kt              # OkHttp + kotlinx.serialization multi-provider lyrics client and .lrc cache
 │   └── SyncedLyricsSession.kt           # Playback-aware lyrics state machine and offline recovery coordinator
+│
+├── network/
+│   └── YtmNetworkClient.kt              # Shared OkHttp pool, HTTP lyrics cache, Json config, and Coil ImageLoader
 │
 ├── player/
 │   ├── AudioQuality.kt                  # Quality tiers (Auto, Low ~50-70, Normal ~128, High ~160 kbps)
-│   ├── OfflinePlayerManager.kt          # Local MediaPlayer engine with shuffle, repeat, and progress ticks
+│   ├── BackgroundLockController.kt      # 30s grace-period coordinator for CPU WakeLock and Wi-Fi High-Perf lock
+│   ├── OfflinePlayerManager.kt          # Local MediaPlayer engine with wake mode, shuffle, repeat, progress ticks
 │   ├── PlaybackSession.kt               # Online/offline source arbitration, audio focus, and transport routing
 │   └── RepeatMode.kt                    # Repeat state enum (OFF, ALL, ONE)
 │
 ├── stats/
 │   ├── ListeningStatsManager.kt         # Playback tracking, ad savings stats, and 4th-play auto-download trigger
 │   ├── ListeningStatsModels.kt          # Stats summary, Top 5 rankings, and formatting helpers
-│   └── ListeningStatsStore.kt           # Thread-safe local JSON persistence for listening records
+│   └── ListeningStatsStore.kt           # In-memory stats snapshot store and legacy TSV parser
 │
 ├── ui/
 │   ├── components/
@@ -281,6 +313,7 @@ app/src/main/java/com/bagas39/ytmusic2/
 │       ├── OledAmbientModeScreen.kt     # Full-screen #000000 Ambient and Car Mode composable overlay
 │       ├── PersonalMusicWrappedSheet.kt # Local Wrapped dashboard and Smart Auto-Download mode toggles
 │       ├── PlayerUiStateStore.kt        # Single-source-of-truth UI and overlay stack state holder
+│       ├── PlayerUiViewModel.kt         # Lifecycle-aware ViewModel exposing StateFlow<PlayerUiState>
 │       ├── PlayerViewController.kt      # Thin Compose dock and Ambient overlay host inside MainActivity
 │       └── YtmShieldStatsSheet.kt       # YTM Shield telemetry and Audio-Only 144p toggle sheet
 │
@@ -342,7 +375,7 @@ No. Background playback, ad skipping, synced `.lrc` lyrics, Audio FX presets, lo
 
 ### How does YTMusic 2.0 keep playing YouTube Music with the screen off?
 
-`KeepAliveWebView` overrides `onWindowVisibilityChanged` so Chromium keeps decoding audio when the display turns off, while `MusicBackgroundService` anchors the process with a foreground media notification and a partial CPU wake lock (`PARTIAL_WAKE_LOCK`).
+`YtmWebManager` sets `WebView.RENDERER_PRIORITY_IMPORTANT` on Android 8.0+ so the OS does not freeze Chromium when the display locks, `KeepAliveWebView` suppresses hidden visibility callbacks, and `MusicBackgroundService` anchors the process with a foreground media notification alongside both a partial CPU wake lock (`PARTIAL_WAKE_LOCK`) and a high-performance Wi-Fi lock (`WIFI_MODE_FULL_HIGH_PERF`) managed through a 30-second grace period (`BackgroundLockController`).
 
 ### Where are downloaded MP3 files, synced lyrics, and cover art stored?
 
@@ -354,7 +387,7 @@ Yes. All Compose sheets and docks include D-Pad and keyboard focus rings (`MainA
 
 ### Does YTMusic 2.0 collect or upload my listening history?
 
-No. Play counts, Top 5 tracks, artists, and YTM Shield ad-skip counters are stored locally on your device in JSON format and can be wiped anytime from the Music Wrapped sheet.
+No. Play counts, Top 5 tracks, artists, and YTM Shield ad-skip counters are stored 100% locally on your device in a Room SQLite database (`ytmusic_local.db`) with preferences persisted in Jetpack DataStore, and can be wiped anytime from the Music Wrapped sheet.
 
 ### How does Smart Auto-Download decide when to save a song offline?
 

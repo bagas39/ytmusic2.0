@@ -1,6 +1,7 @@
 package com.bagas39.ytmusic2.lyrics
 
 import android.media.MediaMetadataRetriever
+import com.bagas39.ytmusic2.BuildConfig
 import com.bagas39.ytmusic2.network.YtmNetworkClient
 import com.bagas39.ytmusic2.util.FileUtils
 import java.io.File
@@ -448,7 +449,7 @@ internal class LyricsRemoteClient(
     }
 
     companion object {
-        private const val USER_AGENT = "ytmusic2.0/1.3.4 (https://github.com/bagas39/ytmusic2.0)"
+        private val USER_AGENT = "ytmusic2.0/${BuildConfig.VERSION_NAME} (https://github.com/bagas39/ytmusic2.0)"
         private const val BROWSER_USER_AGENT =
             "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36"
         private val OVH_HEADER_REGEX = Regex("""^Paroles de la chanson [^\r\n]+[\r\n]+""", RegexOption.IGNORE_CASE)
