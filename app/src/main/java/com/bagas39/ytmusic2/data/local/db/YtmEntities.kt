@@ -2,6 +2,7 @@ package com.bagas39.ytmusic2.data.local.db
 
 import androidx.room.ColumnInfo
 import androidx.room.Entity
+import androidx.room.ForeignKey
 import androidx.room.Index
 import androidx.room.PrimaryKey
 import com.bagas39.ytmusic2.stats.ListeningStatsStore
@@ -129,5 +130,86 @@ data class ListeningMetaEntity(
 ) {
     companion object {
         const val SINGLETON_ID = 1
+    }
+}
+
+/**
+ * Custom playlist header supporting mixed online YouTube Music streams and offline local audio files.
+ */
+@Entity(
+    tableName = "playlists",
+    indices = [
+        Index(value = ["normalized_name"], unique = true)
+    ]
+)
+data class PlaylistEntity(
+    @PrimaryKey
+    @ColumnInfo(name = "playlist_id")
+    val playlistId: String,
+    @ColumnInfo(name = "name")
+    val name: String,
+    @ColumnInfo(name = "normalized_name")
+    val normalizedName: String,
+    @ColumnInfo(name = "description")
+    val description: String = "",
+    @ColumnInfo(name = "created_at_ms")
+    val createdAtMs: Long = 0L,
+    @ColumnInfo(name = "updated_at_ms")
+    val updatedAtMs: Long = 0L
+)
+
+/**
+ * Ordered track entry inside a [PlaylistEntity]. Uses a CASCADE foreign key to `playlists`
+ * while keeping `track_id` as a non-destructive reference to `tracks` so clearing listening
+ * stats never deletes user playlists.
+ */
+@Entity(
+    tableName = "playlist_tracks",
+    foreignKeys = [
+        ForeignKey(
+            entity = PlaylistEntity::class,
+            parentColumns = ["playlist_id"],
+            childColumns = ["playlist_id"],
+            onDelete = ForeignKey.CASCADE
+        )
+    ],
+    indices = [
+        Index(value = ["playlist_id"]),
+        Index(value = ["playlist_id", "sort_order"]),
+        Index(value = ["track_id"])
+    ]
+)
+data class PlaylistTrackEntity(
+    @PrimaryKey(autoGenerate = true)
+    @ColumnInfo(name = "entry_id")
+    val entryId: Long = 0L,
+    @ColumnInfo(name = "playlist_id")
+    val playlistId: String,
+    @ColumnInfo(name = "track_id")
+    val trackId: String,
+    @ColumnInfo(name = "canonical_key")
+    val canonicalKey: String,
+    @ColumnInfo(name = "source_type")
+    val sourceType: String,
+    @ColumnInfo(name = "title")
+    val title: String,
+    @ColumnInfo(name = "artist")
+    val artist: String = "",
+    @ColumnInfo(name = "video_id")
+    val videoId: String = "",
+    @ColumnInfo(name = "local_file_path")
+    val localFilePath: String = "",
+    @ColumnInfo(name = "duration_ms")
+    val durationMs: Long = 0L,
+    @ColumnInfo(name = "artwork_source")
+    val artworkSource: String = "",
+    @ColumnInfo(name = "sort_order")
+    val sortOrder: Int = 0,
+    @ColumnInfo(name = "added_at_ms")
+    val addedAtMs: Long = 0L
+) {
+    companion object {
+        const val SOURCE_ONLINE = "ONLINE"
+        const val SOURCE_OFFLINE = "OFFLINE"
     }
 }
