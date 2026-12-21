@@ -69,6 +69,206 @@ class ListeningStatsRoomRepository(
         }
     }
 
+    /**
+     * Reads the current Local Wrapped snapshot safely even before `listening_meta` has been initialized.
+     */
+    suspend fun exportStatsSnapshot(): ListeningStatsStore.PersistSnapshot {
+        val meta = statsDao.getMeta() ?: ListeningMetaEntity()
+        return readPersistedSnapshot(meta)
+    }
+
+    /**
+     * Merges a backed-up Local Wrapped snapshot into Room idempotently without deleting or
+     * overwriting existing local tracks, file bindings, or event history.
+     *
+     * `tracksMerged` counts tracks newly inserted or updated from the backup payload.
+     */
+    suspend fun mergeStatsBackup(backup: ListeningStatsStore.PersistSnapshot): StatsMergeSummary {
+        val now = clockMs()
+        return database.withTransaction {
+            val existingTracks = trackDao.getAllTracks()
+            val byKey = existingTracks.associateByTo(HashMap()) { it.canonicalKey }
+            val byVideoId = existingTracks
+                .filter { it.videoId.isNotBlank() }
+                .associateByTo(HashMap()) { it.videoId }
+
+            val canonicalToTrackId = HashMap<String, String>(existingTracks.size + backup.tracks.size)
+            existingTracks.forEach { entity ->
+                canonicalToTrackId[entity.canonicalKey] = entity.trackId
+            }
+
+            val tracksToUpsert = LinkedHashMap<String, TrackEntity>()
+            var tracksMerged = 0
+
+            for (entry in backup.tracks) {
+                val trimmedKey = entry.trackKey.trim()
+                if (trimmedKey.isEmpty()) continue
+                val trimmedVideoId = entry.lastVideoId.trim()
+                val existing = byKey[trimmedKey]
+                    ?: trimmedVideoId.takeIf { it.isNotEmpty() }?.let { byVideoId[it] }
+
+                if (existing == null) {
+                    val created = TrackEntity(
+                        trackId = TrackIdentity.newTrackId(),
+                        canonicalKey = trimmedKey,
+                        title = entry.title.trim(),
+                        artist = entry.artist.trim(),
+                        videoId = trimmedVideoId,
+                        playCount = entry.playCount.coerceAtLeast(0),
+                        totalListenMs = entry.totalListenMs.coerceAtLeast(0L),
+                        lastPlayedAtMs = entry.lastPlayedAtMs.coerceAtLeast(0L),
+                        autoDownloadDismissed = entry.autoDownloadDismissed,
+                        lastAutoDownloadPromptAtMs = entry.lastAutoDownloadPromptAtMs.coerceAtLeast(0L),
+                        createdAtMs = now,
+                        updatedAtMs = now
+                    )
+                    byKey[created.canonicalKey] = created
+                    if (created.videoId.isNotBlank()) byVideoId[created.videoId] = created
+                    canonicalToTrackId[trimmedKey] = created.trackId
+                    tracksToUpsert[created.trackId] = created
+                    tracksMerged++
+                } else {
+                    val merged = existing.copy(
+                        title = existing.title.ifBlank { entry.title.trim() },
+                        artist = existing.artist.ifBlank { entry.artist.trim() },
+                        videoId = existing.videoId.ifBlank { trimmedVideoId },
+                        playCount = maxOf(existing.playCount, entry.playCount.coerceAtLeast(0)),
+                        totalListenMs = maxOf(existing.totalListenMs, entry.totalListenMs.coerceAtLeast(0L)),
+                        lastPlayedAtMs = maxOf(existing.lastPlayedAtMs, entry.lastPlayedAtMs.coerceAtLeast(0L)),
+                        autoDownloadDismissed = existing.autoDownloadDismissed || entry.autoDownloadDismissed,
+                        lastAutoDownloadPromptAtMs = maxOf(
+                            existing.lastAutoDownloadPromptAtMs,
+                            entry.lastAutoDownloadPromptAtMs.coerceAtLeast(0L)
+                        )
+                    )
+                    canonicalToTrackId[trimmedKey] = existing.trackId
+                    if (merged != existing) {
+                        val updated = merged.copy(updatedAtMs = now)
+                        byKey[updated.canonicalKey] = updated
+                        if (updated.videoId.isNotBlank()) byVideoId[updated.videoId] = updated
+                        tracksToUpsert[updated.trackId] = updated
+                        tracksMerged++
+                    }
+                }
+            }
+
+            if (tracksToUpsert.isNotEmpty()) {
+                trackDao.upsertAll(tracksToUpsert.values.toList())
+            }
+
+            val seenPlayKeys = statsDao.getAllPlayEvents()
+                .mapTo(HashSet()) {
+                    PlayEventNaturalKey(
+                        canonicalKey = it.canonicalKey,
+                        timestampMs = it.timestampMs,
+                        listenMs = it.listenMs,
+                        countedPlay = it.countedPlay,
+                        isOffline = it.isOffline
+                    )
+                }
+            val newPlayEvents = ArrayList<PlayEventEntity>()
+            for (event in backup.playEvents) {
+                val trimmedKey = event.trackKey.trim()
+                if (trimmedKey.isEmpty() || event.timestampMs < 0L || event.listenMs < 0L) continue
+                val key = PlayEventNaturalKey(
+                    canonicalKey = trimmedKey,
+                    timestampMs = event.timestampMs,
+                    listenMs = event.listenMs,
+                    countedPlay = event.countedPlay,
+                    isOffline = event.isOffline
+                )
+                if (!seenPlayKeys.add(key)) continue
+                newPlayEvents.add(
+                    PlayEventEntity(
+                        trackId = canonicalToTrackId[trimmedKey] ?: trimmedKey,
+                        canonicalKey = trimmedKey,
+                        title = event.title.trim(),
+                        artist = event.artist.trim(),
+                        timestampMs = event.timestampMs,
+                        listenMs = event.listenMs,
+                        countedPlay = event.countedPlay,
+                        isOffline = event.isOffline
+                    )
+                )
+            }
+            if (newPlayEvents.isNotEmpty()) {
+                statsDao.insertPlayEvents(newPlayEvents)
+            }
+
+            val seenAdKeys = statsDao.getAllAdSkipEvents()
+                .mapTo(HashSet()) {
+                    AdSkipEventNaturalKey(
+                        timestampMs = it.timestampMs,
+                        count = it.count,
+                        durationSeconds = it.durationSeconds
+                    )
+                }
+            val newAdEvents = ArrayList<AdSkipEventEntity>()
+            for (ad in backup.adEvents) {
+                if (ad.timestampMs < 0L || ad.count <= 0 || ad.durationSeconds < 0) continue
+                val key = AdSkipEventNaturalKey(
+                    timestampMs = ad.timestampMs,
+                    count = ad.count,
+                    durationSeconds = ad.durationSeconds
+                )
+                if (!seenAdKeys.add(key)) continue
+                newAdEvents.add(
+                    AdSkipEventEntity(
+                        timestampMs = ad.timestampMs,
+                        count = ad.count,
+                        durationSeconds = ad.durationSeconds
+                    )
+                )
+            }
+            if (newAdEvents.isNotEmpty()) {
+                statsDao.insertAdSkipEvents(newAdEvents)
+            }
+
+            val existingMeta = statsDao.getMeta()
+            val mergedMeta = ListeningMetaEntity(
+                id = ListeningMetaEntity.SINGLETON_ID,
+                smartAutoDownloadMode = existingMeta?.smartAutoDownloadMode ?: backup.smartAutoDownloadMode.name,
+                autoDownloadThreshold = existingMeta?.autoDownloadThreshold?.coerceAtLeast(2)
+                    ?: backup.autoDownloadThreshold.coerceAtLeast(2),
+                allTimeListenMs = maxOf(existingMeta?.allTimeListenMs ?: 0L, backup.allTimeListenMs.coerceAtLeast(0L)),
+                allTimePlayCount = maxOf(existingMeta?.allTimePlayCount ?: 0, backup.allTimePlayCount.coerceAtLeast(0)),
+                allTimeAdsSkipped = maxOf(existingMeta?.allTimeAdsSkipped ?: 0, backup.allTimeAdsSkipped.coerceAtLeast(0)),
+                allTimeAdSecondsSaved = maxOf(
+                    existingMeta?.allTimeAdSecondsSaved ?: 0,
+                    backup.allTimeAdSecondsSaved.coerceAtLeast(0)
+                ),
+                legacyMigrationDone = true
+            )
+            statsDao.upsertMeta(mergedMeta)
+
+            StatsMergeSummary(
+                tracksMerged = tracksMerged,
+                playEventsAdded = newPlayEvents.size,
+                adSkipEventsAdded = newAdEvents.size
+            )
+        }
+    }
+
+    data class StatsMergeSummary(
+        val tracksMerged: Int,
+        val playEventsAdded: Int,
+        val adSkipEventsAdded: Int
+    )
+
+    private data class PlayEventNaturalKey(
+        val canonicalKey: String,
+        val timestampMs: Long,
+        val listenMs: Long,
+        val countedPlay: Boolean,
+        val isOffline: Boolean
+    )
+
+    private data class AdSkipEventNaturalKey(
+        val timestampMs: Long,
+        val count: Int,
+        val durationSeconds: Int
+    )
+
     suspend fun findTrackByLocalFilePath(filePath: String): TrackEntity? {
         if (filePath.isBlank()) return null
         return trackDao.findByLocalFilePath(filePath)
