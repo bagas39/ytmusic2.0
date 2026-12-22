@@ -350,9 +350,16 @@ class BackupRestoreManager(
 
         val now = clockMs()
         return database.withTransaction {
-            val playlistOutcome = mergePlaylistsLocked(envelope.playlists, now)
+            // Merge stats first so newly restored playlist entries link to the same `tracks.track_id` UUIDs.
             val statsOutcome = envelope.stats?.let { statsDto ->
                 statsRepository.mergeStatsBackup(statsDto.toPersistSnapshot())
+            }
+            val playlistOutcome = mergePlaylistsLocked(envelope.playlists, now)
+            if (envelope.stats == null &&
+                playlistOutcome.playlistsCreated == 0 &&
+                playlistOutcome.playlistsMerged == 0
+            ) {
+                return@withTransaction RestoreResult.Error("File backup JSON tidak memiliki playlist atau lagu yang valid")
             }
             RestoreResult.Success(
                 RestoreSummary(
@@ -383,6 +390,9 @@ class BackupRestoreManager(
         val now = clockMs()
         return database.withTransaction {
             val outcome = mergePlaylistsLocked(parsed.playlists, now)
+            if (outcome.playlistsCreated == 0 && outcome.playlistsMerged == 0) {
+                return@withTransaction RestoreResult.Error("File M3U tidak memiliki lagu yang valid")
+            }
             RestoreResult.Success(
                 RestoreSummary(
                     playlistsCreated = outcome.playlistsCreated,
@@ -413,30 +423,11 @@ class BackupRestoreManager(
             }
             val normalizedName = PlaylistRepository.normalizePlaylistName(trimmedName)
             val existingPlaylist = playlistDao.findPlaylistByNormalizedName(normalizedName)
+            val targetPlaylistId = existingPlaylist?.playlistId ?: UUID.randomUUID().toString()
 
-            val targetPlaylistId: String
             val seenDedupKeys = HashSet<String>()
-            var nextSortOrder: Int
-            val isNewPlaylist: Boolean
-
-            if (existingPlaylist == null) {
-                isNewPlaylist = true
-                targetPlaylistId = UUID.randomUUID().toString()
-                val created = PlaylistEntity(
-                    playlistId = targetPlaylistId,
-                    name = trimmedName,
-                    normalizedName = normalizedName,
-                    description = dto.description.trim(),
-                    createdAtMs = dto.createdAtMs.takeIf { it > 0L } ?: nowMs,
-                    updatedAtMs = dto.updatedAtMs.takeIf { it > 0L } ?: nowMs
-                )
-                playlistDao.insertPlaylist(created)
-                playlistsCreated++
-                nextSortOrder = 0
-            } else {
-                isNewPlaylist = false
-                targetPlaylistId = existingPlaylist.playlistId
-                playlistsMerged++
+            var nextSortOrder = 0
+            if (existingPlaylist != null) {
                 val existingTracks = playlistDao.getPlaylistTracks(targetPlaylistId)
                 for (existing in existingTracks) {
                     seenDedupKeys.addAll(
@@ -453,6 +444,9 @@ class BackupRestoreManager(
 
             val orderedInputs = dto.tracks.sortedBy { it.sortOrder }
             val toInsert = ArrayList<PlaylistTrackEntity>()
+            var validTrackCount = 0
+            var skippedInvalidForPlaylist = 0
+            var skippedDuplicateForPlaylist = 0
 
             for (trackDto in orderedInputs) {
                 val candidate = resolveBackupTrack(
@@ -462,9 +456,10 @@ class BackupRestoreManager(
                     nowMs = nowMs
                 )
                 if (candidate == null) {
-                    tracksSkippedInvalid++
+                    skippedInvalidForPlaylist++
                     continue
                 }
+                validTrackCount++
                 val keys = dedupKeysFor(
                     sourceType = candidate.sourceType,
                     canonicalKey = candidate.canonicalKey,
@@ -472,7 +467,7 @@ class BackupRestoreManager(
                     localFilePath = candidate.localFilePath
                 )
                 if (keys.any { it in seenDedupKeys }) {
-                    tracksSkippedDuplicate++
+                    skippedDuplicateForPlaylist++
                     continue
                 }
                 seenDedupKeys.addAll(keys)
@@ -480,10 +475,32 @@ class BackupRestoreManager(
                 nextSortOrder++
             }
 
+            tracksSkippedInvalid += skippedInvalidForPlaylist
+            tracksSkippedDuplicate += skippedDuplicateForPlaylist
+
+            if (dto.tracks.isNotEmpty() && validTrackCount == 0) {
+                continue
+            }
+
+            if (existingPlaylist == null) {
+                val created = PlaylistEntity(
+                    playlistId = targetPlaylistId,
+                    name = trimmedName,
+                    normalizedName = normalizedName,
+                    description = dto.description.trim(),
+                    createdAtMs = dto.createdAtMs.takeIf { it > 0L } ?: nowMs,
+                    updatedAtMs = dto.updatedAtMs.takeIf { it > 0L } ?: nowMs
+                )
+                playlistDao.insertPlaylist(created)
+                playlistsCreated++
+            } else {
+                playlistsMerged++
+            }
+
             if (toInsert.isNotEmpty()) {
                 playlistDao.insertTracks(toInsert)
                 tracksAdded += toInsert.size
-                if (!isNewPlaylist) {
+                if (existingPlaylist != null) {
                     playlistDao.updatePlaylistTimestamp(targetPlaylistId, nowMs)
                 }
             }
@@ -630,12 +647,27 @@ class BackupRestoreManager(
             if (path.isBlank()) return false
             if (CONTROL_CHARS_REGEX.containsMatchIn(path)) return false
             if (path.contains('\u0000')) return false
+            val isWindowsDrive = WINDOWS_DRIVE_REGEX.matches(path)
+            val isUnixAbsolute = path.startsWith("/")
+            if (!isUnixAbsolute && !isWindowsDrive) {
+                return false
+            }
+            if (path.endsWith("/") || path.endsWith("\\")) {
+                return false
+            }
             val schemeMatch = URI_SCHEME_REGEX.matchEntire(path)
-            if (schemeMatch != null && !WINDOWS_DRIVE_REGEX.matches(path)) {
+            if (schemeMatch != null && !isWindowsDrive) {
                 return false
             }
             val segments = path.split('/', '\\')
             if (segments.any { it == ".." }) {
+                return false
+            }
+            val nonEmptySegments = segments.filter { it.isNotEmpty() }
+            if (isWindowsDrive && nonEmptySegments.size < 2) {
+                return false
+            }
+            if (!isWindowsDrive && nonEmptySegments.isEmpty()) {
                 return false
             }
             return true

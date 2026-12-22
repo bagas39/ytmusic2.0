@@ -206,7 +206,8 @@ class BackupRestoreManagerTest {
 
         val restoredStatTrack = targetDb.trackDao().findByCanonicalKey("muse::hysteria")
         assertNotNull(restoredStatTrack)
-        assertEquals(12, restoredStatTrack!!.playCount)
+        assertEquals(restoredStatTrack!!.trackId, restoredTracks[0].trackId)
+        assertEquals(12, restoredStatTrack.playCount)
         assertEquals(2_724_000L, restoredStatTrack.totalListenMs)
         assertTrue(restoredStatTrack.autoDownloadDismissed)
         assertEquals(1, targetDb.listeningStatsDao().getAllPlayEvents().size)
@@ -552,7 +553,8 @@ class BackupRestoreManagerTest {
             """{"schemaVersion": 0, "playlists": []}""",
             """{"schemaVersion": 2, "playlists": []}""",
             """{"schemaVersion": 1, "playlists": "not-an-array"}""",
-            """{"schemaVersion": 1, "playlists": []}"""
+            """{"schemaVersion": 1, "playlists": []}""",
+            """{"schemaVersion": 1, "playlists": [{"name": "Evil Shell", "tracks": [{"sourceType": "ONLINE", "title": "Bad", "videoId": "invalid"}, {"sourceType": "OFFLINE", "title": "Traversal", "localFilePath": "/storage/emulated/0/Music/../../etc/passwd"}]}]}"""
         )
         for (payload in corruptPayloads) {
             val res = targetManager.importJsonFromStream(ByteArrayInputStream(payload.toByteArray(Charsets.UTF_8)))
@@ -564,6 +566,7 @@ class BackupRestoreManagerTest {
             "not an m3u header\nhttps://music.youtube.com/watch?v=Pgum6OT_VH8",
             "#EXTM3UFOO\nhttps://music.youtube.com/watch?v=Pgum6OT_VH8",
             "#EXTM3U\n",
+            "#EXTM3U\nhello world random garbage\n<script>alert(1)</script>",
             "#EXTM3U\nhttps://evil.example.com/watch?v=Pgum6OT_VH8\njavascript:alert(1)\n../secret.mp3"
         )
         for (payload in badM3uPayloads) {
@@ -590,6 +593,10 @@ class BackupRestoreManagerTest {
         assertEquals(0, targetDb.listeningStatsDao().getAllPlayEvents().size)
         assertFalse(BackupRestoreManager.isSafeLocalAudioPath("/a/b\u0000.mp3"))
         assertFalse(BackupRestoreManager.isSafeLocalAudioPath("data:audio/mp3;base64,AAAA"))
+        assertFalse(BackupRestoreManager.isSafeLocalAudioPath("hello world garbage"))
+        assertFalse(BackupRestoreManager.isSafeLocalAudioPath("<script>alert(1)</script>"))
+        assertFalse(BackupRestoreManager.isSafeLocalAudioPath("/"))
+        assertFalse(BackupRestoreManager.isSafeLocalAudioPath("C:\\"))
     }
 
     private fun repeatingByteStream(totalBytes: Long, byteValue: Int): InputStream {
