@@ -63,13 +63,16 @@ fun ControlMenuSheet(
     sleepTimerRemainingMs: Long,
     audioQuality: AudioQuality,
     showAllFilesAccessOption: Boolean = false,
+    playlistSummary: String = "",
     onDismiss: () -> Unit,
     onOpenAmbientMode: () -> Unit,
     onOpenAudioFx: () -> Unit,
     onOpenWrapped: () -> Unit,
     onOpenSleepTimer: () -> Unit,
     onAudioQualitySelected: (AudioQuality) -> Unit,
-    onRequestAllFilesAccess: () -> Unit = {}
+    onRequestAllFilesAccess: () -> Unit = {},
+    onOpenPlaylists: (() -> Unit)? = null,
+    onAddCurrentTrackToPlaylist: (() -> Unit)? = null
 ) {
     var pendingAction by remember { mutableStateOf<(() -> Unit)?>(null) }
     val closeFocusRequester = remember { FocusRequester() }
@@ -225,6 +228,36 @@ fun ControlMenuSheet(
                             onDismiss()
                         }
                     )
+
+                    if (onOpenPlaylists != null) {
+                        val effectivePlaylistSubtitle = playlistSummary.ifBlank {
+                            "Kelola playlist campuran online & offline serta backup"
+                        }
+                        MenuActionTile(
+                            title = "Playlist Campuran",
+                            subtitle = effectivePlaylistSubtitle,
+                            isHighlighted = effectivePlaylistSubtitle.startsWith("Antrean aktif:"),
+                            contentDescriptionText = "Buka Playlist Campuran, $effectivePlaylistSubtitle",
+                            onClick = {
+                                if (!visible) return@MenuActionTile
+                                pendingAction = onOpenPlaylists
+                                onDismiss()
+                            }
+                        )
+                        if (onAddCurrentTrackToPlaylist != null) {
+                            MenuActionTile(
+                                title = "Tambah Lagu Aktif ke Playlist",
+                                subtitle = "Simpan lagu yang sedang diputar ke salah satu playlist",
+                                isHighlighted = false,
+                                contentDescriptionText = "Tambah lagu aktif ke playlist campuran",
+                                onClick = {
+                                    if (!visible) return@MenuActionTile
+                                    pendingAction = onAddCurrentTrackToPlaylist
+                                    onDismiss()
+                                }
+                            )
+                        }
+                    }
 
                     Surface(
                         shape = RoundedCornerShape(14.dp),

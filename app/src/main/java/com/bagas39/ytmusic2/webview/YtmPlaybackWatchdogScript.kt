@@ -39,6 +39,9 @@ internal object YtmPlaybackWatchdogScript {
             window._ytmTrackTransitionUntil = window._ytmTrackTransitionUntil || 0;
             window._ytmEndedSeq = window._ytmEndedSeq || 0;
             window._ytmLastYouThereTime = window._ytmLastYouThereTime || 0;
+            window._ytmHybridQueueActive = (typeof window._ytmHybridQueueActive === 'boolean') ? window._ytmHybridQueueActive : false;
+            window._ytmLastHybridEndedVid = window._ytmLastHybridEndedVid || '';
+            window._ytmLastHybridEndedTs = window._ytmLastHybridEndedTs || 0;
 
             function isCallAudioBlocking() {
                 try {
@@ -483,6 +486,32 @@ internal object YtmPlaybackWatchdogScript {
                     window._ytmUnexpectedPauseStart = 0;
                     window._ytmTrackTransitionUntil = Date.now() + 2500;
                     cancelPendingEndedFallback();
+
+                    if (window._ytmHybridQueueActive === true) {
+                        var hybridEndedVid = getActiveVideoId();
+                        var hybridNow = Date.now();
+                        window._ytmUserIntentPlaying = false;
+                        window._ytmTrackTransitionUntil = 0;
+                        if (window._ytmReviveTimer200) {
+                            clearTimeout(window._ytmReviveTimer200);
+                            window._ytmReviveTimer200 = null;
+                        }
+                        if (window._ytmReviveTimer600) {
+                            clearTimeout(window._ytmReviveTimer600);
+                            window._ytmReviveTimer600 = null;
+                        }
+                        try { v.pause(); } catch (e) {}
+                        if (hybridEndedVid !== window._ytmLastHybridEndedVid || (hybridNow - (window._ytmLastHybridEndedTs || 0) >= 2000)) {
+                            window._ytmLastHybridEndedVid = hybridEndedVid;
+                            window._ytmLastHybridEndedTs = hybridNow;
+                            try {
+                                if (window.AndroidBridge && typeof window.AndroidBridge.onOnlineTrackEnded === 'function') {
+                                    window.AndroidBridge.onOnlineTrackEnded(hybridEndedVid);
+                                }
+                            } catch (e) {}
+                        }
+                        return;
+                    }
 
                     var endedSeq = window._ytmEndedSeq;
                     var endedVid = getActiveVideoId();

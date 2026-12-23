@@ -34,6 +34,7 @@ class OfflinePlayerManager(
     var onPlayerStopped: (() -> Unit)? = null
     var onError: ((message: String) -> Unit)? = null
     var onModesChanged: ((isShuffle: Boolean, repeatMode: RepeatMode) -> Unit)? = null
+    var onTrackCompletedOverride: ((File) -> Boolean)? = null
     var canStartPlayback: (() -> Boolean)? = null
 
     @Volatile private var mediaPlayer: MediaPlayer? = null
@@ -282,6 +283,10 @@ class OfflinePlayerManager(
     }
 
     private fun handleTrackCompletion() {
+        val completedFile = currentSong
+        if (completedFile != null && onTrackCompletedOverride?.invoke(completedFile) == true) {
+            return
+        }
         if (playlist.isEmpty()) {
             stop()
             return

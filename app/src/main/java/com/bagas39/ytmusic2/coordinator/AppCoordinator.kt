@@ -7,10 +7,13 @@ import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.media.MediaPlayer
+import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
 import android.os.SystemClock
 import android.widget.Toast
+import androidx.activity.result.ActivityResultLauncher
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.ViewModelProvider
@@ -47,10 +50,20 @@ import com.bagas39.ytmusic2.player.OnlineTrackSnapshot
 import com.bagas39.ytmusic2.player.PlaybackNotificationPayload
 import com.bagas39.ytmusic2.player.PlaybackPlatformPort
 import com.bagas39.ytmusic2.player.PlaybackSession
+import com.bagas39.ytmusic2.playlist.BackupRestoreManager
+import com.bagas39.ytmusic2.playlist.BackupResult
+import com.bagas39.ytmusic2.playlist.HybridQueueController
+import com.bagas39.ytmusic2.playlist.HybridQueueEvent
+import com.bagas39.ytmusic2.playlist.PlaylistRepository
+import com.bagas39.ytmusic2.playlist.PlaylistSourceType
+import com.bagas39.ytmusic2.playlist.PlaylistTrackInput
+import com.bagas39.ytmusic2.playlist.PlaylistWriteResult
+import com.bagas39.ytmusic2.playlist.RestoreResult
 import com.bagas39.ytmusic2.stats.ListeningStatsManager
 import com.bagas39.ytmusic2.stats.StatsTimeWindow
 import com.bagas39.ytmusic2.webview.StreamMediaOptimizer
 import com.bagas39.ytmusic2.ui.dialog.AppDialogManager
+import com.bagas39.ytmusic2.ui.view.ActiveTrackSummary
 import com.bagas39.ytmusic2.ui.view.PlayerUiViewModel
 import com.bagas39.ytmusic2.ui.view.PlayerViewController
 import com.bagas39.ytmusic2.util.FileUtils
@@ -62,12 +75,18 @@ import java.lang.ref.WeakReference
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -88,7 +107,16 @@ class AppCoordinator(private val activity: AppCompatActivity) {
     private lateinit var offlineLibraryWorkflow: OfflineLibraryWorkflow
     private lateinit var appPreferences: AppPreferencesRepository
     private lateinit var statsRepository: ListeningStatsRoomRepository
+    private lateinit var playlistRepository: PlaylistRepository
+    private lateinit var backupRestoreManager: BackupRestoreManager
     private lateinit var offlineTrackMetadataResolver: OfflineTrackMetadataResolver
+    private val hybridQueueController = HybridQueueController()
+    private val selectedPlaylistIdFlow = MutableStateFlow<String?>(null)
+    private var pendingExportPlaylistId: String? = null
+    private var exportJsonLauncher: ActivityResultLauncher<String>? = null
+    private var importJsonLauncher: ActivityResultLauncher<Array<String>>? = null
+    private var exportM3uLauncher: ActivityResultLauncher<String>? = null
+    private var importM3uLauncher: ActivityResultLauncher<Array<String>>? = null
 
     private val coordinatorScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var sleepTimerJob: Job? = null
@@ -177,8 +205,12 @@ class AppCoordinator(private val activity: AppCompatActivity) {
 
         appPreferences = AppPreferencesStoreProvider.get(activity)
         YtmNetworkClient.init(activity)
-        statsRepository = ListeningStatsRoomRepository(YtmDatabase.getInstance(activity))
+        val database = YtmDatabase.getInstance(activity)
+        statsRepository = ListeningStatsRoomRepository(database)
+        playlistRepository = PlaylistRepository(database)
+        backupRestoreManager = BackupRestoreManager(database, statsRepository)
         offlineTrackMetadataResolver = OfflineTrackMetadataResolver(statsRepository)
+        registerBackupLaunchers()
 
         listeningStats = ListeningStatsManager(activity, statsRepository).apply {
             onAutoDownloadSuggested = { candidate, mode ->
@@ -261,6 +293,7 @@ class AppCoordinator(private val activity: AppCompatActivity) {
         }
 
         setupViewControllerEvents()
+        observePlaylistAndHybridQueue()
         startBackgroundMusicService()
         webManager.loadHome()
     }
@@ -540,6 +573,11 @@ class AppCoordinator(private val activity: AppCompatActivity) {
                     }
                 }
             }
+            onOnlineTrackEnded = { videoId ->
+                launchOnMainIfActive {
+                    hybridQueueController.onOnlineTrackEnded(videoId)
+                }
+            }
             onSongStateChanged = { metadata ->
                 launchOnMainIfActive {
                     val outcome = playbackSession.onOnlineStateChanged(
@@ -583,6 +621,14 @@ class AppCoordinator(private val activity: AppCompatActivity) {
             appContext = activity.applicationContext
         ).apply {
             canStartPlayback = { playbackSession.canStartOfflinePlayback() }
+            onTrackCompletedOverride = { completedFile ->
+                if (hybridQueueController.state.value.isActive) {
+                    hybridQueueController.onOfflineTrackEnded(completedFile.absolutePath)
+                    true
+                } else {
+                    false
+                }
+            }
             onMediaPlayerPrepared = { mp ->
                 activeOfflineMediaPlayerRef = WeakReference(mp)
                 if (playbackSession.isAudioDucked) {
@@ -839,12 +885,14 @@ class AppCoordinator(private val activity: AppCompatActivity) {
                 }
 
                 override fun playOfflineFile(file: File) {
+                    stopHybridQueue()
                     startOfflinePlayback {
                         offlinePlayer.playSong(file)
                     }
                 }
 
                 override fun playOfflineAtIndex(index: Int, files: List<File>) {
+                    stopHybridQueue()
                     startOfflinePlayback {
                         offlinePlayer.playSongAtIndex(index, files)
                     }
@@ -1000,6 +1048,146 @@ class AppCoordinator(private val activity: AppCompatActivity) {
         }
         viewController.onControlMenuOpened = {
             refreshWrappedSummary(StatsTimeWindow.LAST_7_DAYS)
+            refreshActiveTrackForPlaylist()
+        }
+        viewController.onOpenPlaylistsClicked = {
+            refreshActiveTrackForPlaylist()
+            viewController.showPlaylistManagerSheet()
+        }
+        viewController.onAddCurrentTrackToPlaylistClicked = {
+            refreshActiveTrackForPlaylist()
+            selectedPlaylistIdFlow.value = null
+            viewController.selectPlaylist(null)
+            viewController.showPlaylistManagerSheet()
+        }
+        viewController.onSelectPlaylist = { playlistId ->
+            selectedPlaylistIdFlow.value = playlistId
+            viewController.selectPlaylist(playlistId)
+        }
+        viewController.onCreatePlaylist = { name, description ->
+            coordinatorScope.launch {
+                val result = playlistRepository.createPlaylist(name = name, description = description)
+                if (isCoordinatorDestroyed || activity.isDestroyed) return@launch
+                when (result) {
+                    is PlaylistWriteResult.Success ->
+                        showShortToast("Playlist \"${result.value.name}\" dibuat")
+                    is PlaylistWriteResult.DuplicateName ->
+                        showShortToast("Nama playlist sudah digunakan")
+                    is PlaylistWriteResult.ValidationError ->
+                        showShortToast(result.message)
+                    is PlaylistWriteResult.NotFound ->
+                        showShortToast("Playlist tidak ditemukan")
+                }
+            }
+        }
+        viewController.onRenamePlaylist = { playlistId, newName, newDescription ->
+            coordinatorScope.launch {
+                val result = playlistRepository.renamePlaylist(
+                    playlistId = playlistId,
+                    newName = newName,
+                    newDescription = newDescription
+                )
+                if (isCoordinatorDestroyed || activity.isDestroyed) return@launch
+                when (result) {
+                    is PlaylistWriteResult.Success ->
+                        showShortToast("Playlist diperbarui menjadi \"${result.value.name}\"")
+                    is PlaylistWriteResult.DuplicateName ->
+                        showShortToast("Nama playlist sudah digunakan")
+                    is PlaylistWriteResult.ValidationError ->
+                        showShortToast(result.message)
+                    is PlaylistWriteResult.NotFound ->
+                        showShortToast("Playlist tidak ditemukan")
+                }
+            }
+        }
+        viewController.onDeletePlaylist = { playlistId ->
+            coordinatorScope.launch {
+                val deleted = playlistRepository.deletePlaylist(playlistId)
+                if (isCoordinatorDestroyed || activity.isDestroyed) return@launch
+                if (deleted) {
+                    if (selectedPlaylistIdFlow.value == playlistId) {
+                        selectedPlaylistIdFlow.value = null
+                    }
+                    if (hybridQueueController.state.value.playlistId == playlistId) {
+                        stopHybridQueue()
+                    }
+                    showShortToast("Playlist dihapus")
+                } else {
+                    showShortToast("Playlist tidak ditemukan")
+                }
+            }
+        }
+        viewController.onPlayPlaylist = { playlistId, startIndex ->
+            coordinatorScope.launch {
+                val playlist = playlistRepository.getPlaylist(playlistId)
+                val tracks = playlistRepository.getPlaylistTracks(playlistId)
+                if (isCoordinatorDestroyed || activity.isDestroyed) return@launch
+                if (playlist == null || tracks.isEmpty()) {
+                    showShortToast("Playlist kosong atau tidak ditemukan")
+                    return@launch
+                }
+                hybridQueueController.startQueue(
+                    playlistId = playlistId,
+                    playlistName = playlist.name,
+                    items = tracks,
+                    startIndex = startIndex
+                )
+            }
+        }
+        viewController.onAddActiveTrackToPlaylist = { playlistId ->
+            addActiveTrackToPlaylist(playlistId)
+        }
+        viewController.onMoveTrackUp = { playlistId, entryId ->
+            moveTrackInPlaylist(playlistId, entryId, delta = -1)
+        }
+        viewController.onMoveTrackDown = { playlistId, entryId ->
+            moveTrackInPlaylist(playlistId, entryId, delta = 1)
+        }
+        viewController.onRemoveTrackFromPlaylist = { playlistId, entryId ->
+            coordinatorScope.launch {
+                val removed = playlistRepository.removeTrackEntry(playlistId, entryId)
+                if (isCoordinatorDestroyed || activity.isDestroyed) return@launch
+                if (removed) {
+                    showShortToast("Lagu dihapus dari playlist")
+                }
+            }
+        }
+        viewController.onHybridToggleShuffle = {
+            val enabled = hybridQueueController.toggleShuffle()
+            showShortToast(if (enabled) "Shuffle antrean: Aktif" else "Shuffle antrean: Nonaktif")
+        }
+        viewController.onHybridCycleRepeat = {
+            val mode = hybridQueueController.cycleRepeatMode()
+            val label = when (mode) {
+                com.bagas39.ytmusic2.player.RepeatMode.OFF -> "Nonaktif"
+                com.bagas39.ytmusic2.player.RepeatMode.ALL -> "Semua Lagu"
+                com.bagas39.ytmusic2.player.RepeatMode.ONE -> "Satu Lagu"
+            }
+            showShortToast("Repeat antrean: $label")
+        }
+        viewController.onHybridStopQueue = {
+            stopHybridQueue()
+            showShortToast("Antrean playlist dihentikan")
+        }
+        viewController.onExportJsonClicked = {
+            exportJsonLauncher?.launch("ytmusic2-backup.json")
+        }
+        viewController.onImportJsonClicked = {
+            importJsonLauncher?.launch(arrayOf("application/json", "text/plain", "*/*"))
+        }
+        viewController.onExportM3uClicked = { playlistId ->
+            pendingExportPlaylistId = playlistId
+            val fileName = if (playlistId != null) {
+                "ytmusic2-playlist.m3u"
+            } else {
+                "ytmusic2-playlists.m3u"
+            }
+            exportM3uLauncher?.launch(fileName)
+        }
+        viewController.onImportM3uClicked = {
+            importM3uLauncher?.launch(
+                arrayOf("audio/x-mpegurl", "audio/mpegurl", "application/octet-stream", "text/plain", "*/*")
+            )
         }
         viewController.onWrappedClicked = {
             refreshWrappedSummary()
@@ -1034,7 +1222,10 @@ class AppCoordinator(private val activity: AppCompatActivity) {
             offlineLibraryWorkflow.launchAllFilesAccessSettings(reopenOfflineOnReturn = false)
         }
         viewController.onSleepTimerClicked = { showSleepTimerOptions() }
-        viewController.onOfflineCloseClicked = { offlinePlayer.stop() }
+        viewController.onOfflineCloseClicked = {
+            stopHybridQueue()
+            offlinePlayer.stop()
+        }
         viewController.onDataSaverToggled = { isEnabled ->
             dataSaverTouchedByUser = true
             appPreferences.saveDataSaverEnabledAsync(isEnabled)
@@ -1085,7 +1276,13 @@ class AppCoordinator(private val activity: AppCompatActivity) {
         }
     }
 
-    fun handlePrevious() = playbackSession.handlePrevious()
+    fun handlePrevious() {
+        if (hybridQueueController.state.value.isActive) {
+            hybridQueueController.previous()
+        } else {
+            playbackSession.handlePrevious()
+        }
+    }
 
     fun handlePlay() = playbackSession.handlePlay()
 
@@ -1093,7 +1290,345 @@ class AppCoordinator(private val activity: AppCompatActivity) {
 
     fun handlePause() = playbackSession.handlePause()
 
-    fun handleNext() = playbackSession.handleNext()
+    fun handleNext() {
+        if (hybridQueueController.state.value.isActive) {
+            hybridQueueController.next()
+        } else {
+            playbackSession.handleNext()
+        }
+    }
+
+    private fun stopHybridQueue() {
+        hybridQueueController.stop()
+        if (::webManager.isInitialized) {
+            webManager.setHybridQueueActive(false)
+        }
+    }
+
+    private fun showShortToast(message: String) {
+        if (!activity.isFinishing && !activity.isDestroyed && !isCoordinatorDestroyed) {
+            Toast.makeText(activity, message, Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun registerBackupLaunchers() {
+        exportJsonLauncher = activity.registerForActivityResult(
+            ActivityResultContracts.CreateDocument("application/json")
+        ) { uri: Uri? ->
+            if (uri != null) handleExportJson(uri)
+        }
+        importJsonLauncher = activity.registerForActivityResult(
+            ActivityResultContracts.OpenDocument()
+        ) { uri: Uri? ->
+            if (uri != null) handleImportJson(uri)
+        }
+        exportM3uLauncher = activity.registerForActivityResult(
+            ActivityResultContracts.CreateDocument("audio/x-mpegurl")
+        ) { uri: Uri? ->
+            val targetId = pendingExportPlaylistId
+            pendingExportPlaylistId = null
+            if (uri != null) handleExportM3u(uri, targetId)
+        }
+        importM3uLauncher = activity.registerForActivityResult(
+            ActivityResultContracts.OpenDocument()
+        ) { uri: Uri? ->
+            if (uri != null) handleImportM3u(uri)
+        }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private fun observePlaylistAndHybridQueue() {
+        coordinatorScope.launch {
+            playlistRepository.observePlaylistsWithCount().collect { playlists ->
+                if (isCoordinatorDestroyed || activity.isDestroyed) return@collect
+                val selectedId = selectedPlaylistIdFlow.value
+                if (selectedId != null && playlists.none { it.playlistId == selectedId }) {
+                    selectedPlaylistIdFlow.value = null
+                }
+                viewController.updatePlaylists(playlists)
+            }
+        }
+        coordinatorScope.launch {
+            selectedPlaylistIdFlow
+                .flatMapLatest { playlistId ->
+                    if (playlistId == null) {
+                        flowOf(emptyList())
+                    } else {
+                        playlistRepository.observePlaylistTracks(playlistId)
+                    }
+                }
+                .collect { tracks ->
+                    if (isCoordinatorDestroyed || activity.isDestroyed) return@collect
+                    viewController.updateSelectedPlaylistTracks(tracks)
+                }
+        }
+        coordinatorScope.launch {
+            hybridQueueController.state
+                .map { if (it.isActive) it.playlistId else null }
+                .distinctUntilChanged()
+                .flatMapLatest { activePlaylistId ->
+                    if (activePlaylistId == null) {
+                        flowOf(null)
+                    } else {
+                        playlistRepository.observePlaylistTracks(activePlaylistId)
+                            .map { activePlaylistId to it }
+                    }
+                }
+                .collect { pair ->
+                    if (pair != null) {
+                        hybridQueueController.syncQueueItems(pair.first, pair.second)
+                    }
+                }
+        }
+        coordinatorScope.launch {
+            hybridQueueController.state.collect { queueState ->
+                if (isCoordinatorDestroyed || activity.isDestroyed) return@collect
+                viewController.updateHybridQueueState(queueState)
+                if (::webManager.isInitialized) {
+                    webManager.setHybridQueueActive(queueState.isActive)
+                }
+            }
+        }
+        coordinatorScope.launch {
+            hybridQueueController.events.collect { event ->
+                if (isCoordinatorDestroyed || activity.isDestroyed) return@collect
+                when (event) {
+                    is HybridQueueEvent.PlayOnlineTrack -> {
+                        if (::offlinePlayer.isInitialized && offlinePlayer.isOfflineActive) {
+                            offlinePlayer.stop()
+                        }
+                        if (::webManager.isInitialized) {
+                            webManager.setHybridQueueActive(true)
+                            webManager.loadTrackByVideoId(event.videoId)
+                        }
+                    }
+                    is HybridQueueEvent.PlayOfflineTrack -> {
+                        if (::webManager.isInitialized) {
+                            webManager.setHybridQueueActive(true)
+                            webManager.pausePlayback()
+                        }
+                        startOfflinePlayback {
+                            offlinePlayer.playSongAtIndex(0, listOf(File(event.filePath)))
+                        }
+                    }
+                    is HybridQueueEvent.TrackSkippedMissingFile -> {
+                        showShortToast("Melewati lagu: ${event.track.title}")
+                    }
+                    is HybridQueueEvent.QueueFinished -> {
+                        if (::webManager.isInitialized) {
+                            webManager.setHybridQueueActive(false)
+                        }
+                        showShortToast("Antrean playlist selesai")
+                    }
+                    is HybridQueueEvent.QueueStoppedAllMissing -> {
+                        if (::webManager.isInitialized) {
+                            webManager.setHybridQueueActive(false)
+                        }
+                        showShortToast("Antrean dihentikan: semua file tidak tersedia")
+                    }
+                }
+            }
+        }
+    }
+
+    private fun refreshActiveTrackForPlaylist() {
+        val summary = if (::offlinePlayer.isInitialized && offlinePlayer.isOfflineActive) {
+            val file = offlinePlayer.currentSong
+            if (file != null) {
+                val quickMeta = offlineTrackMetadataResolver.getCachedOrFilenameFallback(file)
+                ActiveTrackSummary(
+                    title = quickMeta.title.ifBlank { file.nameWithoutExtension },
+                    artist = quickMeta.artist,
+                    isOffline = true,
+                    videoId = quickMeta.videoId,
+                    localFilePath = file.absolutePath,
+                    durationMs = offlinePlayer.currentDurationMs
+                )
+            } else {
+                null
+            }
+        } else if (::playbackSession.isInitialized && ::webManager.isInitialized) {
+            val online = playbackSession.currentOnlineTrack
+            val videoId = webManager.getCurrentVideoId()?.trim().orEmpty()
+            if (online.title.isNotBlank() && HybridQueueController.VIDEO_ID_REGEX.matches(videoId)) {
+                ActiveTrackSummary(
+                    title = online.title,
+                    artist = online.artist,
+                    isOffline = false,
+                    videoId = videoId,
+                    durationMs = online.durationMs,
+                    artworkSource = online.artworkUrl
+                )
+            } else {
+                null
+            }
+        } else {
+            null
+        }
+        viewController.updateActiveTrackForPlaylist(summary)
+    }
+
+    private fun addActiveTrackToPlaylist(playlistId: String) {
+        coordinatorScope.launch {
+            val input = if (::offlinePlayer.isInitialized && offlinePlayer.isOfflineActive) {
+                val file = offlinePlayer.currentSong
+                if (file == null) {
+                    showShortToast("Tidak ada lagu aktif untuk ditambahkan")
+                    return@launch
+                }
+                val resolved = offlineTrackMetadataResolver.resolveForFile(
+                    file = file,
+                    fallbackDurationMs = offlinePlayer.currentDurationMs
+                )
+                PlaylistTrackInput(
+                    sourceType = PlaylistSourceType.OFFLINE,
+                    title = resolved.title.ifBlank { file.nameWithoutExtension },
+                    artist = resolved.artist,
+                    videoId = resolved.videoId,
+                    localFilePath = file.absolutePath,
+                    durationMs = resolved.durationMs,
+                    trackId = resolved.trackId,
+                    canonicalKey = resolved.canonicalKey
+                )
+            } else {
+                val online = playbackSession.currentOnlineTrack
+                val videoId = webManager.getCurrentVideoId()?.trim().orEmpty()
+                if (online.title.isBlank() || !HybridQueueController.VIDEO_ID_REGEX.matches(videoId)) {
+                    showShortToast("Putar lagu online atau offline terlebih dahulu")
+                    return@launch
+                }
+                PlaylistTrackInput(
+                    sourceType = PlaylistSourceType.ONLINE,
+                    title = online.title,
+                    artist = online.artist,
+                    videoId = videoId,
+                    durationMs = online.durationMs,
+                    artworkSource = online.artworkUrl
+                )
+            }
+            val result = playlistRepository.addTrackToPlaylist(playlistId, input)
+            if (isCoordinatorDestroyed || activity.isDestroyed) return@launch
+            when (result) {
+                is PlaylistWriteResult.Success ->
+                    showShortToast("\"${result.value.title}\" ditambahkan ke playlist")
+                is PlaylistWriteResult.ValidationError ->
+                    showShortToast(result.message)
+                is PlaylistWriteResult.DuplicateName ->
+                    showShortToast("Gagal menambahkan lagu")
+                is PlaylistWriteResult.NotFound ->
+                    showShortToast("Playlist tidak ditemukan")
+            }
+        }
+    }
+
+    private fun moveTrackInPlaylist(playlistId: String, entryId: Long, delta: Int) {
+        coordinatorScope.launch {
+            val tracks = playlistRepository.getPlaylistTracks(playlistId)
+            val fromIndex = tracks.indexOfFirst { it.entryId == entryId }
+            val toIndex = fromIndex + delta
+            if (fromIndex < 0 || toIndex !in tracks.indices) return@launch
+            val mutable = tracks.map { it.entryId }.toMutableList()
+            val moved = mutable.removeAt(fromIndex)
+            mutable.add(toIndex, moved)
+            playlistRepository.reorderTracks(playlistId, mutable)
+        }
+    }
+
+    private fun handleExportJson(uri: Uri) {
+        coordinatorScope.launch {
+            viewController.setBackupBusy(true)
+            try {
+                listeningStats.flushAndPersistSync()
+                val result = backupRestoreManager.exportJsonToUri(
+                    contentResolver = activity.contentResolver,
+                    uri = uri,
+                    includeStats = true
+                )
+                if (isCoordinatorDestroyed || activity.isDestroyed) return@launch
+                when (result) {
+                    is BackupResult.Success -> showShortToast(
+                        "Backup JSON tersimpan (${result.value.playlistCount} playlist, ${result.value.trackCount} lagu)"
+                    )
+                    is BackupResult.Error -> showShortToast(result.message)
+                }
+            } finally {
+                if (!isCoordinatorDestroyed) viewController.setBackupBusy(false)
+            }
+        }
+    }
+
+    private fun handleImportJson(uri: Uri) {
+        coordinatorScope.launch {
+            viewController.setBackupBusy(true)
+            try {
+                listeningStats.flushAndPersistSync()
+                val result = backupRestoreManager.importJsonFromUri(
+                    contentResolver = activity.contentResolver,
+                    uri = uri
+                )
+                if (isCoordinatorDestroyed || activity.isDestroyed) return@launch
+                when (result) {
+                    is RestoreResult.Success -> {
+                        listeningStats.reloadFromRepository()
+                        refreshWrappedSummary()
+                        val s = result.summary
+                        showShortToast(
+                            "Restore JSON: +${s.playlistsCreated} playlist, +${s.tracksAdded} lagu, +${s.playEventsAdded} riwayat"
+                        )
+                    }
+                    is RestoreResult.Error -> showShortToast(result.message)
+                }
+            } finally {
+                if (!isCoordinatorDestroyed) viewController.setBackupBusy(false)
+            }
+        }
+    }
+
+    private fun handleExportM3u(uri: Uri, playlistId: String?) {
+        coordinatorScope.launch {
+            viewController.setBackupBusy(true)
+            try {
+                val result = backupRestoreManager.exportM3uToUri(
+                    contentResolver = activity.contentResolver,
+                    uri = uri,
+                    playlistId = playlistId
+                )
+                if (isCoordinatorDestroyed || activity.isDestroyed) return@launch
+                when (result) {
+                    is BackupResult.Success -> showShortToast(
+                        "Export M3U tersimpan (${result.value.playlistCount} playlist, ${result.value.trackCount} lagu)"
+                    )
+                    is BackupResult.Error -> showShortToast(result.message)
+                }
+            } finally {
+                if (!isCoordinatorDestroyed) viewController.setBackupBusy(false)
+            }
+        }
+    }
+
+    private fun handleImportM3u(uri: Uri) {
+        coordinatorScope.launch {
+            viewController.setBackupBusy(true)
+            try {
+                val result = backupRestoreManager.importM3uFromUri(
+                    contentResolver = activity.contentResolver,
+                    uri = uri
+                )
+                if (isCoordinatorDestroyed || activity.isDestroyed) return@launch
+                when (result) {
+                    is RestoreResult.Success -> {
+                        val s = result.summary
+                        showShortToast(
+                            "Restore M3U: +${s.playlistsCreated} playlist, +${s.tracksAdded} lagu"
+                        )
+                    }
+                    is RestoreResult.Error -> showShortToast(result.message)
+                }
+            } finally {
+                if (!isCoordinatorDestroyed) viewController.setBackupBusy(false)
+            }
+        }
+    }
 
     fun handleSeekTo(positionMs: Long) {
         val result = playbackSession.handleSeekTo(positionMs)
@@ -1432,8 +1967,10 @@ class AppCoordinator(private val activity: AppCompatActivity) {
         }
         if (::offlinePlayer.isInitialized) {
             offlinePlayer.canStartPlayback = null
+            offlinePlayer.onTrackCompletedOverride = null
             offlinePlayer.release()
         }
+        hybridQueueController.stop()
         if (::adSkipObserver.isInitialized) {
             adSkipObserver.onAdsSkipped = null
         }
@@ -1443,6 +1980,7 @@ class AppCoordinator(private val activity: AppCompatActivity) {
             webManager.onOpenOfflineRequested = null
             webManager.onPageLifecycleInject = null
             webManager.onTitleDetected = null
+            webManager.onOnlineTrackEnded = null
             webManager.onSongStateChanged = null
             webManager.onPlaybackProgressChanged = null
         }
@@ -1462,6 +2000,7 @@ class AppCoordinator(private val activity: AppCompatActivity) {
             return true
         }
         if (offlinePlayer.isOfflineActive || viewController.isOfflinePlayerVisible) {
+            stopHybridQueue()
             offlinePlayer.stop()
             viewController.hideOfflinePlayer()
             return true

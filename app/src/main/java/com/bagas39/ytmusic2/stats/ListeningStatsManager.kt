@@ -325,6 +325,25 @@ class ListeningStatsManager(
         }
     }
 
+    suspend fun reloadFromRepository() {
+        awaitInitialized()
+        persistMutex.withLock {
+            drainPendingSnapshotsLocked()
+            val baseVersion = latestVersion.get()
+            val refreshed = withContext(ioDispatcher) {
+                repository.exportStatsSnapshot()
+            }
+            synchronized(lock) {
+                if (latestVersion.get() == baseVersion) {
+                    store.restoreSnapshot(refreshed)
+                    store.markPersisted()
+                    pendingSnapshot.set(null)
+                    persistedVersion.set(baseVersion)
+                }
+            }
+        }
+    }
+
     fun shutdown(flushSync: Boolean = true) {
         if (!isShutDown.compareAndSet(false, true)) return
         val finalSnapshot: ListeningStatsStore.PersistSnapshot? = synchronized(lock) {

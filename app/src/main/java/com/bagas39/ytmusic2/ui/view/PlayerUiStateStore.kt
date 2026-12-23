@@ -1,8 +1,11 @@
 package com.bagas39.ytmusic2.ui.view
 
 import com.bagas39.ytmusic2.audiofx.AudioFxState
+import com.bagas39.ytmusic2.data.local.db.PlaylistTrackEntity
+import com.bagas39.ytmusic2.data.local.db.PlaylistWithCount
 import com.bagas39.ytmusic2.player.AudioQuality
 import com.bagas39.ytmusic2.player.RepeatMode
+import com.bagas39.ytmusic2.playlist.HybridQueueState
 import com.bagas39.ytmusic2.stats.ListeningStatsSummary
 import com.bagas39.ytmusic2.stats.SmartAutoDownloadMode
 import com.bagas39.ytmusic2.stats.StatsTimeWindow
@@ -14,7 +17,30 @@ enum class PlayerOverlay {
     SHIELD_STATS,
     WRAPPED,
     CONTROL_MENU,
+    PLAYLIST_MANAGER,
     LYRICS
+}
+
+data class ActiveTrackSummary(
+    val title: String,
+    val artist: String,
+    val isOffline: Boolean,
+    val videoId: String = "",
+    val localFilePath: String = "",
+    val durationMs: Long = 0L,
+    val artworkSource: String = ""
+)
+
+data class PlaylistSheetUiState(
+    val playlists: List<PlaylistWithCount> = emptyList(),
+    val selectedPlaylistId: String? = null,
+    val selectedPlaylistTracks: List<PlaylistTrackEntity> = emptyList(),
+    val hybridQueueState: HybridQueueState = HybridQueueState(),
+    val activeTrack: ActiveTrackSummary? = null,
+    val isBackupBusy: Boolean = false
+) {
+    val selectedPlaylist: PlaylistWithCount?
+        get() = playlists.firstOrNull { it.playlistId == selectedPlaylistId }
 }
 
 data class PlayerUiState(
@@ -51,6 +77,7 @@ data class PlayerUiState(
     val ambientIsOfflineMode: Boolean = false,
     val ambientCarMode: Boolean = false,
     val ambientMotionEnabled: Boolean = true,
+    val playlistSheetState: PlaylistSheetUiState = PlaylistSheetUiState(),
     val activeOverlay: PlayerOverlay = PlayerOverlay.NONE
 ) {
     val isAmbientModeVisible: Boolean
@@ -67,6 +94,9 @@ data class PlayerUiState(
 
     val isControlMenuSheetVisible: Boolean
         get() = activeOverlay == PlayerOverlay.CONTROL_MENU
+
+    val isPlaylistManagerSheetVisible: Boolean
+        get() = activeOverlay == PlayerOverlay.PLAYLIST_MANAGER
 
     val isLyricsSheetVisible: Boolean
         get() = activeOverlay == PlayerOverlay.LYRICS
@@ -284,6 +314,68 @@ class PlayerUiStateStore(
         state = state.copy(
             lyricsPositionMs = positionMs.coerceAtLeast(0L),
             lyricsDurationMs = if (durationMs > 0L) durationMs else state.lyricsDurationMs
+        )
+    }
+
+    fun updatePlaylists(playlists: List<PlaylistWithCount>) {
+        val currentSelected = state.playlistSheetState.selectedPlaylistId
+        val stillExists = currentSelected != null && playlists.any { it.playlistId == currentSelected }
+        state = state.copy(
+            playlistSheetState = state.playlistSheetState.copy(
+                playlists = playlists,
+                selectedPlaylistId = if (stillExists) currentSelected else null,
+                selectedPlaylistTracks = if (stillExists) {
+                    state.playlistSheetState.selectedPlaylistTracks
+                } else {
+                    emptyList()
+                }
+            )
+        )
+    }
+
+    fun selectPlaylist(playlistId: String?) {
+        val changed = state.playlistSheetState.selectedPlaylistId != playlistId
+        state = state.copy(
+            playlistSheetState = state.playlistSheetState.copy(
+                selectedPlaylistId = playlistId,
+                selectedPlaylistTracks = if (changed) {
+                    emptyList()
+                } else {
+                    state.playlistSheetState.selectedPlaylistTracks
+                }
+            )
+        )
+    }
+
+    fun updateSelectedPlaylistTracks(tracks: List<PlaylistTrackEntity>) {
+        state = state.copy(
+            playlistSheetState = state.playlistSheetState.copy(
+                selectedPlaylistTracks = tracks
+            )
+        )
+    }
+
+    fun updateHybridQueueState(queueState: HybridQueueState) {
+        state = state.copy(
+            playlistSheetState = state.playlistSheetState.copy(
+                hybridQueueState = queueState
+            )
+        )
+    }
+
+    fun updateActiveTrackForPlaylist(activeTrack: ActiveTrackSummary?) {
+        state = state.copy(
+            playlistSheetState = state.playlistSheetState.copy(
+                activeTrack = activeTrack
+            )
+        )
+    }
+
+    fun setBackupBusy(busy: Boolean) {
+        state = state.copy(
+            playlistSheetState = state.playlistSheetState.copy(
+                isBackupBusy = busy
+            )
         )
     }
 }

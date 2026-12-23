@@ -9,7 +9,7 @@ class YtmWebManagerScriptTest {
     @Test
     fun buildBypassScriptUsesEs5CompatibleSyntaxOnly() {
         listOf(false, true).forEach { dataSaver ->
-            val script = YtmWebManager.buildBypassScript(dataSaver)
+            val script = YtmWebManager.buildBypassScript(dataSaver, hybridQueueActive = true)
             assertFalse("ES5 script must not contain async function", script.contains("async function"))
             assertFalse("ES5 script must not contain arrow functions", script.contains("=>"))
             assertFalse(
@@ -24,7 +24,15 @@ class YtmWebManagerScriptTest {
                 "Data saver flag must be injected properly",
                 script.contains("window._ytmDataSaver = $dataSaver;")
             )
+            assertTrue(
+                "Hybrid queue flag must be preserved in bypass script",
+                script.contains("window._ytmHybridQueueActive = true;")
+            )
         }
+        val prepareScript = YtmWebManager.buildPrepareHybridOnlineTrackScript()
+        assertFalse(Regex("\\b(let|const|async|await)\\b").containsMatchIn(prepareScript))
+        assertFalse(prepareScript.contains("=>"))
+        assertTrue(prepareScript.contains("window._ytmLastHybridEndedVid = '';"))
     }
 
     @Test

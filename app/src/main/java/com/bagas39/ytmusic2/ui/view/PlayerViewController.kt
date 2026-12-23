@@ -12,8 +12,11 @@ import com.bagas39.ytmusic2.R
 import com.bagas39.ytmusic2.audiofx.AudioFxState
 import com.bagas39.ytmusic2.audiofx.EqualizerPreset
 import com.bagas39.ytmusic2.audiofx.SpeedPreset
+import com.bagas39.ytmusic2.data.local.db.PlaylistTrackEntity
+import com.bagas39.ytmusic2.data.local.db.PlaylistWithCount
 import com.bagas39.ytmusic2.player.AudioQuality
 import com.bagas39.ytmusic2.player.RepeatMode
+import com.bagas39.ytmusic2.playlist.HybridQueueState
 import com.bagas39.ytmusic2.stats.ListeningStatsFormatter
 import com.bagas39.ytmusic2.stats.ListeningStatsSummary
 import com.bagas39.ytmusic2.stats.SmartAutoDownloadMode
@@ -75,6 +78,24 @@ class PlayerViewController(
     var onAmbientCarModeToggled: ((Boolean) -> Unit)? = null
     var onAmbientMotionToggled: ((Boolean) -> Unit)? = null
     var onRequestAllFilesAccessClicked: (() -> Unit)? = null
+    var onOpenPlaylistsClicked: (() -> Unit)? = null
+    var onAddCurrentTrackToPlaylistClicked: (() -> Unit)? = null
+    var onSelectPlaylist: ((String?) -> Unit)? = null
+    var onCreatePlaylist: ((name: String, description: String) -> Unit)? = null
+    var onRenamePlaylist: ((playlistId: String, newName: String, newDescription: String) -> Unit)? = null
+    var onDeletePlaylist: ((playlistId: String) -> Unit)? = null
+    var onPlayPlaylist: ((playlistId: String, startIndex: Int) -> Unit)? = null
+    var onAddActiveTrackToPlaylist: ((playlistId: String) -> Unit)? = null
+    var onMoveTrackUp: ((playlistId: String, entryId: Long) -> Unit)? = null
+    var onMoveTrackDown: ((playlistId: String, entryId: Long) -> Unit)? = null
+    var onRemoveTrackFromPlaylist: ((playlistId: String, entryId: Long) -> Unit)? = null
+    var onHybridToggleShuffle: (() -> Unit)? = null
+    var onHybridCycleRepeat: (() -> Unit)? = null
+    var onHybridStopQueue: (() -> Unit)? = null
+    var onExportJsonClicked: (() -> Unit)? = null
+    var onImportJsonClicked: (() -> Unit)? = null
+    var onExportM3uClicked: ((playlistId: String?) -> Unit)? = null
+    var onImportM3uClicked: (() -> Unit)? = null
 
     val isOfflinePlayerVisible: Boolean
         get() = uiState.offlineVisible
@@ -87,6 +108,9 @@ class PlayerViewController(
 
     val isControlMenuSheetVisible: Boolean
         get() = uiState.isControlMenuSheetVisible
+
+    val isPlaylistManagerSheetVisible: Boolean
+        get() = uiState.isPlaylistManagerSheetVisible
 
     val isShieldStatsSheetVisible: Boolean
         get() = uiState.isShieldStatsSheetVisible
@@ -170,6 +194,13 @@ class PlayerViewController(
                     )
                 }
                 YtmModernControlDock(state = state, actions = dockActions)
+                val playlistCount = state.playlistSheetState.playlists.size
+                val hybridQueue = state.playlistSheetState.hybridQueueState
+                val playlistSummary = when {
+                    hybridQueue.isActive -> "Antrean aktif: ${hybridQueue.playlistName}"
+                    playlistCount > 0 -> "$playlistCount playlist campuran online & offline"
+                    else -> "Kelola playlist campuran online & offline serta backup"
+                }
                 ControlMenuSheet(
                     visible = state.isControlMenuSheetVisible,
                     audioFxState = state.audioFxState,
@@ -177,6 +208,7 @@ class PlayerViewController(
                     sleepTimerRemainingMs = state.sleepTimerRemainingMs,
                     audioQuality = state.audioQuality,
                     showAllFilesAccessOption = state.showAllFilesAccessOption,
+                    playlistSummary = playlistSummary,
                     onDismiss = { hideControlMenuSheet() },
                     onOpenAmbientMode = { onAmbientModeClicked?.invoke() },
                     onOpenAudioFx = { onAudioFxClicked?.invoke() },
@@ -186,7 +218,36 @@ class PlayerViewController(
                         setAudioQuality(quality)
                         onAudioQualityChanged?.invoke(quality)
                     },
-                    onRequestAllFilesAccess = { onRequestAllFilesAccessClicked?.invoke() }
+                    onRequestAllFilesAccess = { onRequestAllFilesAccessClicked?.invoke() },
+                    onOpenPlaylists = { onOpenPlaylistsClicked?.invoke() },
+                    onAddCurrentTrackToPlaylist = if (state.playlistSheetState.activeTrack != null) {
+                        { onAddCurrentTrackToPlaylistClicked?.invoke() }
+                    } else {
+                        null
+                    }
+                )
+                PlaylistManagerSheet(
+                    visible = state.isPlaylistManagerSheetVisible,
+                    state = state.playlistSheetState,
+                    onDismiss = { hidePlaylistManagerSheet() },
+                    onSelectPlaylist = { id -> onSelectPlaylist?.invoke(id) },
+                    onCreatePlaylist = { name, desc -> onCreatePlaylist?.invoke(name, desc) },
+                    onRenamePlaylist = { id, newName, newDesc ->
+                        onRenamePlaylist?.invoke(id, newName, newDesc)
+                    },
+                    onDeletePlaylist = { id -> onDeletePlaylist?.invoke(id) },
+                    onPlayPlaylist = { id, startIdx -> onPlayPlaylist?.invoke(id, startIdx) },
+                    onAddActiveTrackToPlaylist = { id -> onAddActiveTrackToPlaylist?.invoke(id) },
+                    onMoveTrackUp = { id, entryId -> onMoveTrackUp?.invoke(id, entryId) },
+                    onMoveTrackDown = { id, entryId -> onMoveTrackDown?.invoke(id, entryId) },
+                    onRemoveTrack = { id, entryId -> onRemoveTrackFromPlaylist?.invoke(id, entryId) },
+                    onHybridToggleShuffle = { onHybridToggleShuffle?.invoke() },
+                    onHybridCycleRepeat = { onHybridCycleRepeat?.invoke() },
+                    onHybridStopQueue = { onHybridStopQueue?.invoke() },
+                    onExportJson = { onExportJsonClicked?.invoke() },
+                    onImportJson = { onImportJsonClicked?.invoke() },
+                    onExportM3u = { id -> onExportM3uClicked?.invoke(id) },
+                    onImportM3u = { onImportM3uClicked?.invoke() }
                 )
                 YtmShieldStatsSheet(
                     visible = state.isShieldStatsSheetVisible,
@@ -393,6 +454,38 @@ class PlayerViewController(
 
     fun hideControlMenuSheet() {
         updateState { hideOverlay(PlayerOverlay.CONTROL_MENU) }
+    }
+
+    fun showPlaylistManagerSheet() {
+        updateState { showOverlay(PlayerOverlay.PLAYLIST_MANAGER) }
+    }
+
+    fun hidePlaylistManagerSheet() {
+        updateState { hideOverlay(PlayerOverlay.PLAYLIST_MANAGER) }
+    }
+
+    fun updatePlaylists(playlists: List<PlaylistWithCount>) {
+        updateState { updatePlaylists(playlists) }
+    }
+
+    fun selectPlaylist(playlistId: String?) {
+        updateState { selectPlaylist(playlistId) }
+    }
+
+    fun updateSelectedPlaylistTracks(tracks: List<PlaylistTrackEntity>) {
+        updateState { updateSelectedPlaylistTracks(tracks) }
+    }
+
+    fun updateHybridQueueState(queueState: HybridQueueState) {
+        updateState { updateHybridQueueState(queueState) }
+    }
+
+    fun updateActiveTrackForPlaylist(activeTrack: ActiveTrackSummary?) {
+        updateState { updateActiveTrackForPlaylist(activeTrack) }
+    }
+
+    fun setBackupBusy(busy: Boolean) {
+        updateState { setBackupBusy(busy) }
     }
 
     fun showShieldStatsSheet() {

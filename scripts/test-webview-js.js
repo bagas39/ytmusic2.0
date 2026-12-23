@@ -237,6 +237,44 @@ function makeEl(tagName, opts) {
   assert.strictEqual(ctx._ytmUserIntentPlaying, true, 'Scenario 4a: Ctrl+K must not flip _ytmUserIntentPlaying');
   docListeners.keydown.forEach((fn) => fn({ isTrusted: true, key: ' ', code: 'Space', keyCode: 32, target: focusedBtn }));
   assert.strictEqual(ctx._ytmUserIntentPlaying, true, 'Scenario 4b: Space on button must not flip _ytmUserIntentPlaying');
+
+  // Scenario 17: Hybrid queue active pauses video, cancels auto-next fallback, and debounces onOnlineTrackEnded
+  const endedCalls = [];
+  let fakeNow = 10000;
+  const origDateNow = Date.now;
+  Date.now = () => fakeNow;
+  try {
+    const mp = makeEl('div', { id: 'movie_player' });
+    mp.getVideoData = () => ({ video_id: 'HYBRIDVID01' });
+    body.appendChild(mp);
+    const nextBtn = makeEl('button', { className: 'next-button' });
+    body.appendChild(nextBtn);
+    ctx.AndroidBridge = {
+      onOnlineTrackEnded: (vid) => endedCalls.push(vid)
+    };
+    ctx._ytmHybridQueueActive = true;
+    ctx._ytmUserIntentPlaying = true;
+    videoEl.paused = false;
+    videoEl.ended = true;
+    videoEl.dispatchEvent({ type: 'ended' });
+    assert.strictEqual(videoEl.paused, true, 'Scenario 17a: Hybrid queue ended must pause WebView video');
+    assert.strictEqual(nextBtn.clickedCount, 0, 'Scenario 17b: Hybrid queue ended must NOT click native .next-button');
+    assert.deepStrictEqual(endedCalls, ['HYBRIDVID01'], 'Scenario 17c: Hybrid queue ended must notify AndroidBridge.onOnlineTrackEnded');
+
+    // Duplicate ended within 2000ms for the same videoId must be debounced.
+    fakeNow = 10500;
+    ctx._ytmUserIntentPlaying = true;
+    videoEl.dispatchEvent({ type: 'ended' });
+    assert.strictEqual(endedCalls.length, 1, 'Scenario 17d: Duplicate ended within 2000ms must be debounced');
+
+    // After 2000ms, the same videoId may notify again (e.g. Repeat ONE).
+    fakeNow = 12500;
+    ctx._ytmUserIntentPlaying = true;
+    videoEl.dispatchEvent({ type: 'ended' });
+    assert.strictEqual(endedCalls.length, 2, 'Scenario 17e: Ended after >= 2000ms must notify again');
+  } finally {
+    Date.now = origDateNow;
+  }
 })();
 
 // --- Test StreamMediaOptimizer scenarios (5, 7) ---

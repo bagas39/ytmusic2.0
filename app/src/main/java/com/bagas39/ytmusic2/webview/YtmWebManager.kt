@@ -20,6 +20,7 @@ class YtmWebManager(private val webView: KeepAliveWebView) {
     var onSongStateChanged: ((SongMetadata) -> Unit)? = null
     var onPlaybackProgressChanged: ((positionMs: Long, durationMs: Long) -> Unit)? = null
     var onTitleDetected: ((String) -> Unit)? = null
+    var onOnlineTrackEnded: ((videoId: String) -> Unit)? = null
     var onPageLifecycleInject: (() -> Unit)? = null
     var onOpenOfflineRequested: (() -> Unit)? = null
     @Volatile var isCallAudioActiveProvider: (() -> Boolean)? = null
@@ -30,6 +31,9 @@ class YtmWebManager(private val webView: KeepAliveWebView) {
 
     @Volatile
     private var earlyInjectedUrl: String? = null
+
+    @Volatile
+    private var hybridQueueActive: Boolean = false
 
     var isDataSaverEnabled: Boolean = false
         private set
@@ -219,6 +223,11 @@ class YtmWebManager(private val webView: KeepAliveWebView) {
             fun onOpenOffline() {
                 webView.post { onOpenOfflineRequested?.invoke() }
             }
+
+            @JavascriptInterface
+            fun onOnlineTrackEnded(videoId: String) {
+                onOnlineTrackEnded?.invoke(videoId.trim())
+            }
         }, "AndroidBridge")
     }
 
@@ -404,6 +413,25 @@ class YtmWebManager(private val webView: KeepAliveWebView) {
         executeJs(buildSeekToScript(positionMs))
     }
 
+    fun setHybridQueueActive(active: Boolean) {
+        hybridQueueActive = active
+        executeJs("window._ytmHybridQueueActive = $active;")
+    }
+
+    fun loadTrackByVideoId(videoId: String): Boolean {
+        val trimmed = videoId.trim()
+        if (!VIDEO_ID_REGEX.matches(trimmed)) return false
+        currentDomVideoId = trimmed
+        executeJs(buildPrepareHybridOnlineTrackScript())
+        val url = "https://music.youtube.com/watch?v=$trimmed"
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            webView.loadUrl(url)
+        } else {
+            webView.post { webView.loadUrl(url) }
+        }
+        return true
+    }
+
     fun captureCurrentSong() {
         if (Looper.myLooper() != Looper.getMainLooper()) {
             webView.post { captureCurrentSong() }
@@ -484,10 +512,29 @@ class YtmWebManager(private val webView: KeepAliveWebView) {
     }
 
     fun injectBypassScript() {
-        executeJs(buildBypassScript(isDataSaverEnabled))
+        executeJs(buildBypassScript(isDataSaverEnabled, hybridQueueActive))
     }
 
     companion object {
+        private val VIDEO_ID_REGEX = Regex("^[A-Za-z0-9_-]{11}$")
+
+        internal fun buildPrepareHybridOnlineTrackScript(): String {
+            return """
+                (function() {
+                    window._ytmAudioFocusPaused = false;
+                    window._ytmPendingQualityResume = null;
+                    window._ytmUserIntentPlaying = true;
+                    window._ytmUnexpectedPauseStart = 0;
+                    window._ytmTrackTransitionUntil = Date.now() + 3000;
+                    window._ytmLastHybridEndedVid = '';
+                    window._ytmLastHybridEndedTs = 0;
+                    if (typeof window._ytmCancelEndedFallback === 'function') {
+                        window._ytmCancelEndedFallback();
+                    }
+                })();
+            """.trimIndent()
+        }
+
         internal fun buildOfflineErrorHtml(errorDetail: String = ""): String =
             YtmOfflineErrorPage.buildHtml(errorDetail)
 
@@ -509,9 +556,13 @@ class YtmWebManager(private val webView: KeepAliveWebView) {
         internal fun buildSeekToScript(positionMs: Long): String =
             YtmMediaControlScripts.buildSeekToScript(positionMs)
 
-        internal fun buildBypassScript(isDataSaverEnabled: Boolean): String {
+        internal fun buildBypassScript(
+            isDataSaverEnabled: Boolean,
+            hybridQueueActive: Boolean = false
+        ): String {
             return listOf(
                 "(function() {",
+                "window._ytmHybridQueueActive = $hybridQueueActive;",
                 YtmWebStyleScripts.buildStyleInjectionJs(isDataSaverEnabled),
                 YtmAdInterceptionScript.buildFetchInterceptorJs(),
                 YtmPlaybackWatchdogScript.buildPreludeJs(),
