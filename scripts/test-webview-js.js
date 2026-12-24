@@ -238,8 +238,9 @@ function makeEl(tagName, opts) {
   docListeners.keydown.forEach((fn) => fn({ isTrusted: true, key: ' ', code: 'Space', keyCode: 32, target: focusedBtn }));
   assert.strictEqual(ctx._ytmUserIntentPlaying, true, 'Scenario 4b: Space on button must not flip _ytmUserIntentPlaying');
 
-  // Scenario 17: Hybrid queue active pauses video, cancels auto-next fallback, and debounces onOnlineTrackEnded
+  // Scenario 17: Hybrid queue active pauses video, cancels auto-next fallback, debounces ended, and suppresses YTM SPA autoplay
   const endedCalls = [];
+  let songStateCalls = 0;
   let fakeNow = 10000;
   const origDateNow = Date.now;
   Date.now = () => fakeNow;
@@ -250,7 +251,8 @@ function makeEl(tagName, opts) {
     const nextBtn = makeEl('button', { className: 'next-button' });
     body.appendChild(nextBtn);
     ctx.AndroidBridge = {
-      onOnlineTrackEnded: (vid) => endedCalls.push(vid)
+      onOnlineTrackEnded: (vid) => endedCalls.push(vid),
+      onSongState: () => { songStateCalls++; }
     };
     ctx._ytmHybridQueueActive = true;
     ctx._ytmUserIntentPlaying = true;
@@ -258,6 +260,7 @@ function makeEl(tagName, opts) {
     videoEl.ended = true;
     videoEl.dispatchEvent({ type: 'ended' });
     assert.strictEqual(videoEl.paused, true, 'Scenario 17a: Hybrid queue ended must pause WebView video');
+    assert.strictEqual(ctx._ytmHybridSuppressOnline, true, 'Scenario 17a2: Hybrid queue ended must arm _ytmHybridSuppressOnline');
     assert.strictEqual(nextBtn.clickedCount, 0, 'Scenario 17b: Hybrid queue ended must NOT click native .next-button');
     assert.deepStrictEqual(endedCalls, ['HYBRIDVID01'], 'Scenario 17c: Hybrid queue ended must notify AndroidBridge.onOnlineTrackEnded');
 
@@ -267,9 +270,30 @@ function makeEl(tagName, opts) {
     videoEl.dispatchEvent({ type: 'ended' });
     assert.strictEqual(endedCalls.length, 1, 'Scenario 17d: Duplicate ended within 2000ms must be debounced');
 
+    // Simulate YTM SPA autoplay while offline hybrid track is playing: play/playing/interval must pause and NOT emit onSongState.
+    songStateCalls = 0;
+    videoEl.ended = false;
+    videoEl.paused = false;
+    videoEl.dispatchEvent({ type: 'play' });
+    assert.strictEqual(videoEl.paused, true, 'Scenario 17f: Suppressed play event must immediately pause WebView video');
+    videoEl.paused = false;
+    videoEl.dispatchEvent({ type: 'playing' });
+    assert.strictEqual(videoEl.paused, true, 'Scenario 17g: Suppressed playing event must immediately pause WebView video');
+    videoEl.paused = false;
+    intervalFns[0]();
+    assert.strictEqual(videoEl.paused, true, 'Scenario 17h: Watchdog interval must pause suppressed WebView video');
+    assert.strictEqual(songStateCalls, 0, 'Scenario 17i: Suppressed WebView autoplay must NOT emit onSongState');
+
+    // Releasing _ytmHybridSuppressOnline restores normal online playback.
+    ctx._ytmHybridSuppressOnline = false;
+    videoEl.paused = false;
+    videoEl.dispatchEvent({ type: 'play' });
+    assert.strictEqual(videoEl.paused, false, 'Scenario 17j: Unsuppressed play resumes normal online playback');
+
     // After 2000ms, the same videoId may notify again (e.g. Repeat ONE).
     fakeNow = 12500;
     ctx._ytmUserIntentPlaying = true;
+    videoEl.ended = true;
     videoEl.dispatchEvent({ type: 'ended' });
     assert.strictEqual(endedCalls.length, 2, 'Scenario 17e: Ended after >= 2000ms must notify again');
   } finally {

@@ -277,35 +277,23 @@ class HybridQueueController(
     }
 
     fun syncQueueItems(playlistId: String, updatedItems: List<PlaylistTrackEntity>) {
-        var finishedEvent: HybridQueueEvent? = null
+        val pendingEvents = ArrayList<HybridQueueEvent>()
         synchronized(lock) {
             val current = _state.value
             if (!current.isActive || current.playlistId != playlistId) return
 
             if (updatedItems.isEmpty()) {
-                playOrder = emptyList()
-                _state.value = current.copy(
-                    isActive = false,
-                    playlistId = null,
-                    playlistName = "",
-                    items = emptyList(),
-                    currentIndex = -1
-                )
-                finishedEvent = HybridQueueEvent.QueueFinished
+                deactivateFinishedLocked(current.copy(items = emptyList()), pendingEvents)
                 return@synchronized
             }
 
             val prevTrack = current.items.getOrNull(current.currentIndex)
             val prevEntryId = prevTrack?.entryId ?: 0L
-            val newIndex = if (prevEntryId != 0L) {
-                updatedItems.indexOfFirst { it.entryId == prevEntryId }
-                    .takeIf { it >= 0 }
-                    ?: current.currentIndex.coerceIn(0, updatedItems.lastIndex)
-            } else {
-                current.currentIndex.coerceIn(0, updatedItems.lastIndex)
-            }
+            val oldOrderPos = playOrder.indexOf(current.currentIndex)
+                .takeIf { it >= 0 }
+                ?: current.currentIndex.coerceAtLeast(0)
 
-            playOrder = if (!current.isShuffle) {
+            val newOrder = if (!current.isShuffle) {
                 updatedItems.indices.toList()
             } else {
                 val oldEntryIdToOrder = LinkedHashMap<Long, Int>()
@@ -330,12 +318,59 @@ class HybridQueueController(
                 if (retained.isEmpty()) updatedItems.indices.toList() else retained
             }
 
-            _state.value = current.copy(
-                items = updatedItems,
-                currentIndex = newIndex
-            )
+            val matchedIndex = if (prevEntryId != 0L) {
+                updatedItems.indexOfFirst { it.entryId == prevEntryId }
+            } else {
+                current.currentIndex.coerceIn(0, updatedItems.lastIndex)
+            }
+
+            if (matchedIndex >= 0) {
+                playOrder = newOrder
+                _state.value = current.copy(
+                    items = updatedItems,
+                    currentIndex = matchedIndex
+                )
+            } else {
+                val updatedState = current.copy(items = updatedItems)
+                val wrap = updatedState.repeatMode != RepeatMode.OFF
+                if (!wrap && oldOrderPos >= newOrder.size) {
+                    deactivateFinishedLocked(updatedState, pendingEvents)
+                    return@synchronized
+                }
+                val startOrderPos = oldOrderPos % newOrder.size
+                val maxSteps = if (wrap) newOrder.size else (newOrder.size - startOrderPos)
+                var foundIndex = -1
+                var checked = 0
+
+                for (step in 0 until maxSteps) {
+                    val candidatePos = if (wrap) {
+                        (startOrderPos + step) % newOrder.size
+                    } else {
+                        startOrderPos + step
+                    }
+                    val candidateIdx = newOrder[candidatePos]
+                    val event = validateTrack(updatedItems[candidateIdx], candidateIdx)
+                    checked++
+                    if (event is HybridQueueEvent.TrackSkippedMissingFile) {
+                        pendingEvents.add(event)
+                    } else {
+                        foundIndex = candidateIdx
+                        pendingEvents.add(event)
+                        break
+                    }
+                }
+
+                if (foundIndex >= 0) {
+                    playOrder = newOrder
+                    _state.value = updatedState.copy(currentIndex = foundIndex)
+                } else if (wrap || checked >= updatedItems.size) {
+                    deactivateWithStoppedAllMissingLocked(updatedState, pendingEvents)
+                } else {
+                    deactivateFinishedLocked(updatedState, pendingEvents)
+                }
+            }
         }
-        finishedEvent?.let { _events.tryEmit(it) }
+        emitAll(pendingEvents)
     }
 
     private fun advanceForward(fromAutoComplete: Boolean) {

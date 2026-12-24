@@ -273,4 +273,62 @@ class HybridQueueControllerTest {
 
         job.cancel()
     }
+
+    @Test
+    fun syncQueueItems_whenActiveTrackRemoved_advancesToNextValidOrFinishes() = runTest(UnconfinedTestDispatcher()) {
+        val available = mutableSetOf("/m/off_ok.mp3")
+        val controller = HybridQueueController(fileExists = { it in available })
+        val events = mutableListOf<HybridQueueEvent>()
+        val job = launch(start = CoroutineStart.UNDISPATCHED) {
+            controller.events.collect { events.add(it) }
+        }
+
+        val t1 = onlineTrack(1L, "Removed Playing", "11111111111", 0)
+        val t2Missing = offlineTrack(2L, "Missing", "/m/missing.mp3", 1)
+        val t3 = onlineTrack(3L, "Next Valid", "33333333333", 2)
+
+        controller.startQueue("pl-1", "Removal Test", listOf(t1, t2Missing, t3), startIndex = 0)
+        events.clear()
+
+        // Deleting currently playing t1 must skip missing t2 and immediately emit PlayOnlineTrack(t3).
+        controller.syncQueueItems("pl-1", listOf(t2Missing, t3))
+        assertTrue(controller.state.value.isActive)
+        assertEquals(1, controller.state.value.currentIndex)
+        assertEquals(3L, controller.state.value.currentTrack?.entryId)
+        assertTrue(events.any { it is HybridQueueEvent.TrackSkippedMissingFile && it.track.entryId == 2L })
+        assertTrue(events.last() is HybridQueueEvent.PlayOnlineTrack)
+        assertEquals("33333333333", (events.last() as HybridQueueEvent.PlayOnlineTrack).videoId)
+
+        // Ending t3 now finishes cleanly (previously would stall because currentTrack didn't match).
+        events.clear()
+        controller.onOnlineTrackEnded("33333333333")
+        assertFalse(controller.state.value.isActive)
+        assertEquals(HybridQueueEvent.QueueFinished, events.last())
+
+        // Deleting the last track in RepeatMode.OFF finishes the queue.
+        val t4 = offlineTrack(4L, "Last", "/m/off_ok.mp3", 1)
+        controller.startQueue("pl-2", "End Delete", listOf(t3, t4), startIndex = 1)
+        events.clear()
+        controller.syncQueueItems("pl-2", listOf(t3))
+        assertFalse(controller.state.value.isActive)
+        assertEquals(HybridQueueEvent.QueueFinished, events.last())
+
+        // Deleting the last track in RepeatMode.ALL wraps to the remaining valid track.
+        assertEquals(RepeatMode.ALL, controller.cycleRepeatMode())
+        controller.startQueue("pl-3", "Wrap Delete", listOf(t3, t4), startIndex = 1)
+        events.clear()
+        controller.syncQueueItems("pl-3", listOf(t3))
+        assertTrue(controller.state.value.isActive)
+        assertEquals(0, controller.state.value.currentIndex)
+        assertTrue(events.last() is HybridQueueEvent.PlayOnlineTrack)
+
+        // Deleting the active track when remaining items are all missing stops with QueueStoppedAllMissing.
+        events.clear()
+        controller.syncQueueItems("pl-3", listOf(t2Missing))
+        assertFalse(controller.state.value.isActive)
+        assertTrue(events.any { it is HybridQueueEvent.TrackSkippedMissingFile })
+        assertTrue(events.last() is HybridQueueEvent.QueueStoppedAllMissing)
+
+        job.cancel()
+    }
 }

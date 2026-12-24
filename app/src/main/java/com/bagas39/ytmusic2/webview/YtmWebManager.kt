@@ -35,6 +35,9 @@ class YtmWebManager(private val webView: KeepAliveWebView) {
     @Volatile
     private var hybridQueueActive: Boolean = false
 
+    @Volatile
+    private var hybridSuppressOnline: Boolean = false
+
     var isDataSaverEnabled: Boolean = false
         private set
 
@@ -415,13 +418,24 @@ class YtmWebManager(private val webView: KeepAliveWebView) {
 
     fun setHybridQueueActive(active: Boolean) {
         hybridQueueActive = active
-        executeJs("window._ytmHybridQueueActive = $active;")
+        if (!active) {
+            hybridSuppressOnline = false
+            executeJs("window._ytmHybridQueueActive = false; window._ytmHybridSuppressOnline = false;")
+        } else {
+            executeJs("window._ytmHybridQueueActive = true;")
+        }
+    }
+
+    fun setHybridSuppressOnline(suppress: Boolean) {
+        hybridSuppressOnline = suppress
+        executeJs("window._ytmHybridSuppressOnline = $suppress;")
     }
 
     fun loadTrackByVideoId(videoId: String): Boolean {
         val trimmed = videoId.trim()
         if (!VIDEO_ID_REGEX.matches(trimmed)) return false
         currentDomVideoId = trimmed
+        hybridSuppressOnline = false
         executeJs(buildPrepareHybridOnlineTrackScript())
         val url = "https://music.youtube.com/watch?v=$trimmed"
         if (Looper.myLooper() == Looper.getMainLooper()) {
@@ -512,7 +526,7 @@ class YtmWebManager(private val webView: KeepAliveWebView) {
     }
 
     fun injectBypassScript() {
-        executeJs(buildBypassScript(isDataSaverEnabled, hybridQueueActive))
+        executeJs(buildBypassScript(isDataSaverEnabled, hybridQueueActive, hybridSuppressOnline))
     }
 
     companion object {
@@ -524,6 +538,7 @@ class YtmWebManager(private val webView: KeepAliveWebView) {
                     window._ytmAudioFocusPaused = false;
                     window._ytmPendingQualityResume = null;
                     window._ytmUserIntentPlaying = true;
+                    window._ytmHybridSuppressOnline = false;
                     window._ytmUnexpectedPauseStart = 0;
                     window._ytmTrackTransitionUntil = Date.now() + 3000;
                     window._ytmLastHybridEndedVid = '';
@@ -558,11 +573,13 @@ class YtmWebManager(private val webView: KeepAliveWebView) {
 
         internal fun buildBypassScript(
             isDataSaverEnabled: Boolean,
-            hybridQueueActive: Boolean = false
+            hybridQueueActive: Boolean = false,
+            hybridSuppressOnline: Boolean = false
         ): String {
             return listOf(
                 "(function() {",
                 "window._ytmHybridQueueActive = $hybridQueueActive;",
+                "window._ytmHybridSuppressOnline = $hybridSuppressOnline;",
                 YtmWebStyleScripts.buildStyleInjectionJs(isDataSaverEnabled),
                 YtmAdInterceptionScript.buildFetchInterceptorJs(),
                 YtmPlaybackWatchdogScript.buildPreludeJs(),

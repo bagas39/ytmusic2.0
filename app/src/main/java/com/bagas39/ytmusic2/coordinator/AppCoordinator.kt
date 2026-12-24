@@ -605,6 +605,11 @@ class AppCoordinator(private val activity: AppCompatActivity) {
                         switchedFromOffline = outcome.switchedFromOffline,
                         durationMs = metadata.durationMs
                     )
+                    if (outcome.trackChanged &&
+                        (viewController.isPlaylistManagerSheetVisible || viewController.isControlMenuSheetVisible)
+                    ) {
+                        refreshActiveTrackForPlaylist()
+                    }
                 }
             }
             onPlaybackProgressChanged = { posMs, durMs ->
@@ -672,6 +677,9 @@ class AppCoordinator(private val activity: AppCompatActivity) {
                 viewController.showOfflinePlayer(file.nameWithoutExtension, durationMs)
                 viewController.updatePlayPauseButton(actuallyPlaying)
                 syncedLyricsSession.onOfflineTrackPrepared(file)
+                if (viewController.isPlaylistManagerSheetVisible || viewController.isControlMenuSheetVisible) {
+                    refreshActiveTrackForPlaylist()
+                }
 
                 offlineMetadataJob?.cancel()
                 val targetPath = file.absolutePath
@@ -695,6 +703,11 @@ class AppCoordinator(private val activity: AppCompatActivity) {
                             syncedLyricsSession.onOfflinePlaybackStateChanged()
                             if (quickMeta.artist.isBlank() && resolved.artist.isNotBlank()) {
                                 syncedLyricsSession.onOfflineTrackPrepared(file)
+                            }
+                            if (viewController.isPlaylistManagerSheetVisible ||
+                                viewController.isControlMenuSheetVisible
+                            ) {
+                                refreshActiveTrackForPlaylist()
                             }
                         }
                     }
@@ -1399,12 +1412,14 @@ class AppCoordinator(private val activity: AppCompatActivity) {
                         }
                         if (::webManager.isInitialized) {
                             webManager.setHybridQueueActive(true)
+                            webManager.setHybridSuppressOnline(false)
                             webManager.loadTrackByVideoId(event.videoId)
                         }
                     }
                     is HybridQueueEvent.PlayOfflineTrack -> {
                         if (::webManager.isInitialized) {
                             webManager.setHybridQueueActive(true)
+                            webManager.setHybridSuppressOnline(true)
                             webManager.pausePlayback()
                         }
                         startOfflinePlayback {

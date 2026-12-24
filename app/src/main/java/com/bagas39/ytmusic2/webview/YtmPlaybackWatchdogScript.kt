@@ -40,6 +40,7 @@ internal object YtmPlaybackWatchdogScript {
             window._ytmEndedSeq = window._ytmEndedSeq || 0;
             window._ytmLastYouThereTime = window._ytmLastYouThereTime || 0;
             window._ytmHybridQueueActive = (typeof window._ytmHybridQueueActive === 'boolean') ? window._ytmHybridQueueActive : false;
+            window._ytmHybridSuppressOnline = (typeof window._ytmHybridSuppressOnline === 'boolean') ? window._ytmHybridSuppressOnline : false;
             window._ytmLastHybridEndedVid = window._ytmLastHybridEndedVid || '';
             window._ytmLastHybridEndedTs = window._ytmLastHybridEndedTs || 0;
 
@@ -492,6 +493,7 @@ internal object YtmPlaybackWatchdogScript {
                         var hybridNow = Date.now();
                         window._ytmUserIntentPlaying = false;
                         window._ytmTrackTransitionUntil = 0;
+                        window._ytmHybridSuppressOnline = true;
                         if (window._ytmReviveTimer200) {
                             clearTimeout(window._ytmReviveTimer200);
                             window._ytmReviveTimer200 = null;
@@ -561,6 +563,12 @@ internal object YtmPlaybackWatchdogScript {
                 });
 
                 v.addEventListener('play', function() {
+                    if (window._ytmHybridQueueActive === true && window._ytmHybridSuppressOnline === true) {
+                        window._ytmUserIntentPlaying = false;
+                        window._ytmTrackTransitionUntil = 0;
+                        try { v.pause(); } catch (e) {}
+                        return;
+                    }
                     if (!window._ytmAudioFocusPaused) {
                         window._ytmUserIntentPlaying = true;
                     }
@@ -569,6 +577,12 @@ internal object YtmPlaybackWatchdogScript {
                     cancelPendingEndedFallback();
                 });
                 v.addEventListener('playing', function() {
+                    if (window._ytmHybridQueueActive === true && window._ytmHybridSuppressOnline === true) {
+                        window._ytmUserIntentPlaying = false;
+                        window._ytmTrackTransitionUntil = 0;
+                        try { v.pause(); } catch (e) {}
+                        return;
+                    }
                     if (!isCallAudioBlocking()) {
                         window._ytmAudioFocusPaused = false;
                         window._ytmUserIntentPlaying = true;
@@ -667,6 +681,15 @@ internal object YtmPlaybackWatchdogScript {
                 skipAdsFast();
                 checkYouThere();
                 dismissPromos();
+
+                if (window._ytmHybridQueueActive === true && window._ytmHybridSuppressOnline === true) {
+                    window._ytmUserIntentPlaying = false;
+                    window._ytmTrackTransitionUntil = 0;
+                    if (v && !v.paused) {
+                        try { v.pause(); } catch (e) {}
+                    }
+                    return;
+                }
 
                 var inTrackTransition = !!(window._ytmUserIntentPlaying && Date.now() < (window._ytmTrackTransitionUntil || 0));
                 if (window._ytmUserIntentPlaying && !window._ytmAudioFocusPaused && v && v.paused && !isTrackAtEnd(v) && !inTrackTransition && !isAdActive() && !window._ytmAdSkipping) {
