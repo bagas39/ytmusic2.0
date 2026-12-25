@@ -3,6 +3,7 @@ package com.bagas39.ytmusic2.data.preferences
 import android.content.Context
 import androidx.datastore.preferences.SharedPreferencesMigration
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import androidx.datastore.preferences.core.edit
 import com.bagas39.ytmusic2.audiofx.AudioFxState
 import com.bagas39.ytmusic2.audiofx.EqualizerPreset
 import com.bagas39.ytmusic2.audiofx.SpeedPreset
@@ -54,6 +55,10 @@ class AppPreferencesRepositoryTest {
         assertFalse(settings.isShuffle)
         assertEquals(RepeatMode.OFF, settings.repeatMode)
         assertEquals(AudioFxState(), settings.audioFxState)
+        assertFalse(settings.floatingOverlayEnabled)
+        assertFalse(settings.floatingLyricsLocked)
+        assertEquals(AppSettings.DEFAULT_FLOATING_LYRICS_SCALE, settings.floatingLyricsScale, 0.0001f)
+        assertEquals(AppSettings.DEFAULT_FLOATING_LYRICS_ALPHA, settings.floatingLyricsAlpha, 0.0001f)
     }
 
     @Test
@@ -138,6 +143,59 @@ class AppPreferencesRepositoryTest {
         assertEquals(405, legacyPrefs.getInt("total_ad_seconds_saved", 0))
         assertFalse(legacyPrefs.contains("data_saver_enabled"))
         assertFalse(legacyPrefs.contains("audio_quality"))
+        assertFalse(AppPreferenceKeys.MIGRATED_LEGACY_PREF_KEYS.contains("floating_overlay_enabled"))
+        assertFalse(AppPreferenceKeys.MIGRATED_LEGACY_PREF_KEYS.contains("floating_lyrics_locked"))
+        assertFalse(AppPreferenceKeys.MIGRATED_LEGACY_PREF_KEYS.contains("floating_lyrics_scale"))
+        assertFalse(AppPreferenceKeys.MIGRATED_LEGACY_PREF_KEYS.contains("floating_lyrics_alpha"))
+    }
+
+    @Test
+    fun floatingOverlayPreferences_roundTripAndClampExtremeOrNonFiniteValues() = runBlocking {
+        val dsScope = CoroutineScope(SupervisorJob() + Dispatchers.IO).also { scopesToCancel.add(it) }
+        val dataStore = PreferenceDataStoreFactory.create(
+            scope = dsScope,
+            produceFile = { File(tempFolder.root, "overlay_${UUID.randomUUID()}.preferences_pb") }
+        )
+        val repo = AppPreferencesRepository(dataStore = dataStore, writeScope = dsScope)
+
+        repo.updateFloatingOverlayEnabled(true)
+        repo.updateFloatingLyricsLocked(true)
+        repo.updateFloatingLyricsScale(1.25f)
+        repo.updateFloatingLyricsAlpha(0.65f)
+
+        val roundTrip = repo.readCurrentSettings()
+        assertTrue(roundTrip.floatingOverlayEnabled)
+        assertTrue(roundTrip.floatingLyricsLocked)
+        assertEquals(1.25f, roundTrip.floatingLyricsScale, 0.0001f)
+        assertEquals(0.65f, roundTrip.floatingLyricsAlpha, 0.0001f)
+
+        repo.updateFloatingLyricsScale(5.0f)
+        repo.updateFloatingLyricsAlpha(0.1f)
+        var clamped = repo.readCurrentSettings()
+        assertEquals(AppSettings.MAX_FLOATING_LYRICS_SCALE, clamped.floatingLyricsScale, 0.0001f)
+        assertEquals(AppSettings.MIN_FLOATING_LYRICS_ALPHA, clamped.floatingLyricsAlpha, 0.0001f)
+
+        repo.updateFloatingLyricsScale(Float.NaN)
+        repo.updateFloatingLyricsAlpha(Float.NEGATIVE_INFINITY)
+        clamped = repo.readCurrentSettings()
+        assertEquals(AppSettings.DEFAULT_FLOATING_LYRICS_SCALE, clamped.floatingLyricsScale, 0.0001f)
+        assertEquals(AppSettings.DEFAULT_FLOATING_LYRICS_ALPHA, clamped.floatingLyricsAlpha, 0.0001f)
+
+        dataStore.edit { prefs ->
+            prefs[AppPreferenceKeys.FLOATING_LYRICS_SCALE] = -2.0f
+            prefs[AppPreferenceKeys.FLOATING_LYRICS_ALPHA] = 3.0f
+        }
+        clamped = repo.readCurrentSettings()
+        assertEquals(AppSettings.MIN_FLOATING_LYRICS_SCALE, clamped.floatingLyricsScale, 0.0001f)
+        assertEquals(AppSettings.MAX_FLOATING_LYRICS_ALPHA, clamped.floatingLyricsAlpha, 0.0001f)
+
+        dataStore.edit { prefs ->
+            prefs[AppPreferenceKeys.FLOATING_LYRICS_SCALE] = Float.POSITIVE_INFINITY
+            prefs[AppPreferenceKeys.FLOATING_LYRICS_ALPHA] = Float.NaN
+        }
+        clamped = repo.readCurrentSettings()
+        assertEquals(AppSettings.DEFAULT_FLOATING_LYRICS_SCALE, clamped.floatingLyricsScale, 0.0001f)
+        assertEquals(AppSettings.DEFAULT_FLOATING_LYRICS_ALPHA, clamped.floatingLyricsAlpha, 0.0001f)
     }
 
     private fun createRepository(storeFile: File): AppPreferencesRepository {

@@ -3,6 +3,7 @@ package com.bagas39.ytmusic2.player
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.os.Looper
 import android.view.View
 import android.webkit.WebView
@@ -275,10 +276,37 @@ class BackgroundPlaybackResilienceTest {
         @Suppress("DEPRECATION")
         val pkgInfo = context.packageManager.getPackageInfo(
             context.packageName,
-            PackageManager.GET_PERMISSIONS
+            PackageManager.GET_PERMISSIONS or PackageManager.GET_SERVICES
         )
         val requested = pkgInfo.requestedPermissions?.toSet().orEmpty()
         assertTrue(Manifest.permission.WAKE_LOCK in requested)
         assertTrue(Manifest.permission.ACCESS_WIFI_STATE in requested)
+        assertTrue(Manifest.permission.SYSTEM_ALERT_WINDOW in requested)
+        val appServices = pkgInfo.services
+            ?.map { it.name }
+            ?.filter { it.startsWith(context.packageName) }
+            .orEmpty()
+        assertEquals(listOf(MusicBackgroundService::class.java.name), appServices)
+    }
+
+    @Test
+    fun musicBackgroundService_notifiesOverlayLifecycleAndConfigListeners() {
+        val lifecycleEvents = mutableListOf<Boolean>()
+        var configChanges = 0
+        MusicBackgroundService.controlCallback = {}
+        MusicBackgroundService.overlayLifecycleListener = { running -> lifecycleEvents.add(running) }
+        MusicBackgroundService.overlayConfigurationChangedListener = { configChanges += 1 }
+        val controller = Robolectric.buildService(MusicBackgroundService::class.java).create()
+        try {
+            controller.get().onConfigurationChanged(Configuration())
+            assertEquals(listOf(true), lifecycleEvents)
+            assertEquals(1, configChanges)
+        } finally {
+            controller.destroy()
+            MusicBackgroundService.overlayLifecycleListener = null
+            MusicBackgroundService.overlayConfigurationChangedListener = null
+            MusicBackgroundService.controlCallback = null
+        }
+        assertEquals(listOf(true, false), lifecycleEvents)
     }
 }

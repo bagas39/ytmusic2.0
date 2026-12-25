@@ -13,6 +13,8 @@ import android.os.PowerManager
 import android.provider.Settings
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import androidx.core.net.toUri
+import com.bagas39.ytmusic2.ui.theme.isAndroidTvDevice
 
 object PermissionHelper {
 
@@ -115,6 +117,37 @@ object PermissionHelper {
                     val intent = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
                     activity.startActivity(intent)
                 } catch (ignored: Exception) {}
+            }
+        }
+    }
+
+    fun hasOverlayPermission(context: Context): Boolean {
+        if (context.isAndroidTvDevice()) return false
+        return try {
+            Settings.canDrawOverlays(context)
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    fun createOverlayPermissionIntent(context: Context): Intent {
+        return Intent(
+            Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+            "package:${context.packageName}".toUri()
+        )
+    }
+
+    fun requestOverlayPermission(activity: Activity): Boolean {
+        if (activity.isAndroidTvDevice()) return false
+        return try {
+            activity.startActivity(createOverlayPermissionIntent(activity))
+            true
+        } catch (_: Exception) {
+            try {
+                activity.startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION))
+                true
+            } catch (_: Exception) {
+                false
             }
         }
     }

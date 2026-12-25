@@ -10,6 +10,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ServiceInfo
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.media.AudioManager
@@ -105,6 +106,8 @@ class MusicBackgroundService : Service() {
 
         var controlCallback: ((String) -> Unit)? = null
         var seekCallback: ((Long) -> Unit)? = null
+        internal var overlayLifecycleListener: ((Boolean) -> Unit)? = null
+        internal var overlayConfigurationChangedListener: (() -> Unit)? = null
     }
 
     override fun onCreate() {
@@ -133,6 +136,12 @@ class MusicBackgroundService : Service() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             startForegroundSafely(buildNotification())
         }
+        overlayLifecycleListener?.invoke(true)
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        overlayConfigurationChangedListener?.invoke()
     }
 
     private fun initMediaSession() {
@@ -508,6 +517,7 @@ class MusicBackgroundService : Service() {
         isDestroyed = true
         isRunning = false
         isForegroundStarted = false
+        overlayLifecycleListener?.invoke(false)
         artworkLoadJob?.cancel()
         artworkLoadJob = null
         serviceScope.cancel()

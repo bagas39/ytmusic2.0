@@ -68,6 +68,28 @@ class AppPreferencesRepository(
         updateKey(AppPreferenceKeys.REPEAT_MODE, repeatMode.name)
     }
 
+    suspend fun updateFloatingOverlayEnabled(enabled: Boolean) {
+        updateKey(AppPreferenceKeys.FLOATING_OVERLAY_ENABLED, enabled)
+    }
+
+    suspend fun updateFloatingLyricsLocked(locked: Boolean) {
+        updateKey(AppPreferenceKeys.FLOATING_LYRICS_LOCKED, locked)
+    }
+
+    suspend fun updateFloatingLyricsScale(scale: Float) {
+        updateKey(
+            AppPreferenceKeys.FLOATING_LYRICS_SCALE,
+            AppSettings.clampFloatingLyricsScale(scale)
+        )
+    }
+
+    suspend fun updateFloatingLyricsAlpha(alpha: Float) {
+        updateKey(
+            AppPreferenceKeys.FLOATING_LYRICS_ALPHA,
+            AppSettings.clampFloatingLyricsAlpha(alpha)
+        )
+    }
+
     suspend fun updateAudioFxState(fx: AudioFxState) {
         val normalized = fx.normalized()
         dataStore.edit { prefs ->
@@ -108,6 +130,22 @@ class AppPreferencesRepository(
 
     fun saveAudioFxStateAsync(fx: AudioFxState) = launchPersist {
         updateAudioFxState(fx)
+    }
+
+    fun saveFloatingOverlayEnabledAsync(enabled: Boolean) = launchPersist {
+        updateFloatingOverlayEnabled(enabled)
+    }
+
+    fun saveFloatingLyricsLockedAsync(locked: Boolean) = launchPersist {
+        updateFloatingLyricsLocked(locked)
+    }
+
+    fun saveFloatingLyricsScaleAsync(scale: Float) = launchPersist {
+        updateFloatingLyricsScale(scale)
+    }
+
+    fun saveFloatingLyricsAlphaAsync(alpha: Float) = launchPersist {
+        updateFloatingLyricsAlpha(alpha)
     }
 
     private suspend fun <T> updateKey(key: Preferences.Key<T>, value: T) {
@@ -151,7 +189,17 @@ class AppPreferencesRepository(
             ambientMotionEnabled = prefs[AppPreferenceKeys.AMBIENT_MOTION_ENABLED] ?: true,
             isShuffle = prefs[AppPreferenceKeys.IS_SHUFFLE] ?: false,
             repeatMode = RepeatMode.fromName(prefs[AppPreferenceKeys.REPEAT_MODE]),
-            audioFxState = fxState
+            audioFxState = fxState,
+            floatingOverlayEnabled = prefs[AppPreferenceKeys.FLOATING_OVERLAY_ENABLED] ?: false,
+            floatingLyricsLocked = prefs[AppPreferenceKeys.FLOATING_LYRICS_LOCKED] ?: false,
+            floatingLyricsScale = AppSettings.clampFloatingLyricsScale(
+                prefs[AppPreferenceKeys.FLOATING_LYRICS_SCALE]
+                    ?: AppSettings.DEFAULT_FLOATING_LYRICS_SCALE
+            ),
+            floatingLyricsAlpha = AppSettings.clampFloatingLyricsAlpha(
+                prefs[AppPreferenceKeys.FLOATING_LYRICS_ALPHA]
+                    ?: AppSettings.DEFAULT_FLOATING_LYRICS_ALPHA
+            )
         )
     }
 }

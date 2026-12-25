@@ -40,6 +40,7 @@ import com.bagas39.ytmusic2.lyrics.LyricsTrackContext
 import com.bagas39.ytmusic2.lyrics.LyricsTrackMetaPayload
 import com.bagas39.ytmusic2.lyrics.SyncedLyricsSession
 import com.bagas39.ytmusic2.network.YtmNetworkClient
+import com.bagas39.ytmusic2.overlay.FloatingOverlayController
 import com.bagas39.ytmusic2.player.AudioFocusChange
 import com.bagas39.ytmusic2.player.AudioQuality
 import com.bagas39.ytmusic2.player.OfflinePlaybackPort
@@ -110,6 +111,7 @@ class AppCoordinator(private val activity: AppCompatActivity) {
     private lateinit var playlistRepository: PlaylistRepository
     private lateinit var backupRestoreManager: BackupRestoreManager
     private lateinit var offlineTrackMetadataResolver: OfflineTrackMetadataResolver
+    private lateinit var floatingOverlayController: FloatingOverlayController
     private val hybridQueueController = HybridQueueController()
     private val selectedPlaylistIdFlow = MutableStateFlow<String?>(null)
     private var pendingExportPlaylistId: String? = null
@@ -133,6 +135,10 @@ class AppCoordinator(private val activity: AppCompatActivity) {
     private var audioFxTouchedByUser: Boolean = false
     private var shuffleTouchedByUser: Boolean = false
     private var repeatTouchedByUser: Boolean = false
+    private var floatingOverlayEnabledTouchedByUser: Boolean = false
+    private var floatingLyricsLockedTouchedByUser: Boolean = false
+    private var floatingLyricsScaleTouchedByUser: Boolean = false
+    private var floatingLyricsAlphaTouchedByUser: Boolean = false
 
     private val audioManager: AudioManager? by lazy {
         activity.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
@@ -182,6 +188,22 @@ class AppCoordinator(private val activity: AppCompatActivity) {
         }
     }
 
+    private val serviceOverlayLifecycleListener: (Boolean) -> Unit = { running ->
+        launchOnMainIfActive {
+            if (::floatingOverlayController.isInitialized) {
+                floatingOverlayController.setServiceRunning(running)
+            }
+        }
+    }
+
+    private val serviceOverlayConfigListener: () -> Unit = {
+        launchOnMainIfActive {
+            if (::floatingOverlayController.isInitialized) {
+                floatingOverlayController.onScreenBoundsChanged()
+            }
+        }
+    }
+
     val currentPositionMs: Long
         get() = if (::playbackSession.isInitialized) playbackSession.currentPositionMs else 0L
 
@@ -190,6 +212,52 @@ class AppCoordinator(private val activity: AppCompatActivity) {
 
     fun seekTo(positionMs: Long) {
         handleSeekTo(positionMs)
+    }
+
+    fun setFloatingOverlayEnabled(enabled: Boolean) {
+        floatingOverlayEnabledTouchedByUser = true
+        if (::floatingOverlayController.isInitialized) {
+            floatingOverlayController.setEnabled(enabled)
+        }
+        if (::appPreferences.isInitialized) {
+            appPreferences.saveFloatingOverlayEnabledAsync(enabled)
+        }
+    }
+
+    fun setFloatingLyricsLocked(locked: Boolean) {
+        floatingLyricsLockedTouchedByUser = true
+        if (::floatingOverlayController.isInitialized) {
+            floatingOverlayController.setLocked(locked)
+        }
+        if (::appPreferences.isInitialized) {
+            appPreferences.saveFloatingLyricsLockedAsync(locked)
+        }
+    }
+
+    fun setFloatingLyricsScale(scale: Float) {
+        val clamped = AppSettings.clampFloatingLyricsScale(scale)
+        floatingLyricsScaleTouchedByUser = true
+        if (::floatingOverlayController.isInitialized) {
+            floatingOverlayController.setScale(clamped)
+        }
+        if (::appPreferences.isInitialized) {
+            appPreferences.saveFloatingLyricsScaleAsync(clamped)
+        }
+    }
+
+    fun setFloatingLyricsAlpha(alpha: Float) {
+        val clamped = AppSettings.clampFloatingLyricsAlpha(alpha)
+        floatingLyricsAlphaTouchedByUser = true
+        if (::floatingOverlayController.isInitialized) {
+            floatingOverlayController.setAlpha(clamped)
+        }
+        if (::appPreferences.isInitialized) {
+            appPreferences.saveFloatingLyricsAlphaAsync(clamped)
+        }
+    }
+
+    fun requestFloatingOverlayPermission(): Boolean {
+        return PermissionHelper.requestOverlayPermission(activity)
     }
 
     fun onCreate() {
@@ -210,6 +278,7 @@ class AppCoordinator(private val activity: AppCompatActivity) {
         playlistRepository = PlaylistRepository(database)
         backupRestoreManager = BackupRestoreManager(database, statsRepository)
         offlineTrackMetadataResolver = OfflineTrackMetadataResolver(statsRepository)
+        floatingOverlayController = FloatingOverlayController(activity.applicationContext)
         registerBackupLaunchers()
 
         listeningStats = ListeningStatsManager(activity, statsRepository).apply {
@@ -280,6 +349,18 @@ class AppCoordinator(private val activity: AppCompatActivity) {
                     repeat = if (repeatTouchedByUser) offlinePlayer.repeatMode else loadedSettings.repeatMode
                 )
             }
+            if (!floatingOverlayEnabledTouchedByUser) {
+                floatingOverlayController.setEnabled(loadedSettings.floatingOverlayEnabled)
+            }
+            if (!floatingLyricsLockedTouchedByUser) {
+                floatingOverlayController.setLocked(loadedSettings.floatingLyricsLocked)
+            }
+            if (!floatingLyricsScaleTouchedByUser) {
+                floatingOverlayController.setScale(loadedSettings.floatingLyricsScale)
+            }
+            if (!floatingLyricsAlphaTouchedByUser) {
+                floatingOverlayController.setAlpha(loadedSettings.floatingLyricsAlpha)
+            }
         }
 
         coordinatorScope.launch(Dispatchers.IO) {
@@ -301,6 +382,11 @@ class AppCoordinator(private val activity: AppCompatActivity) {
     private fun startBackgroundMusicService() {
         MusicBackgroundService.controlCallback = serviceControlCallback
         MusicBackgroundService.seekCallback = serviceSeekCallback
+        MusicBackgroundService.overlayLifecycleListener = serviceOverlayLifecycleListener
+        MusicBackgroundService.overlayConfigurationChangedListener = serviceOverlayConfigListener
+        if (::floatingOverlayController.isInitialized) {
+            floatingOverlayController.setServiceRunning(MusicBackgroundService.isRunning)
+        }
 
         val serviceIntent = Intent(activity, MusicBackgroundService::class.java)
         try {
@@ -1907,6 +1993,9 @@ class AppCoordinator(private val activity: AppCompatActivity) {
         if (::offlineLibraryWorkflow.isInitialized) {
             offlineLibraryWorkflow.onActivityResumed()
         }
+        if (::floatingOverlayController.isInitialized) {
+            floatingOverlayController.setAppInForeground(true)
+        }
     }
 
     fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -1921,6 +2010,9 @@ class AppCoordinator(private val activity: AppCompatActivity) {
 
     private fun handleBackgroundTransition() {
         isActivityVisible = false
+        if (::floatingOverlayController.isInitialized) {
+            floatingOverlayController.setAppInForeground(false)
+        }
         if (::playbackSession.isInitialized) {
             playbackSession.setActivityVisible(false)
         }
@@ -1975,6 +2067,15 @@ class AppCoordinator(private val activity: AppCompatActivity) {
         }
         if (MusicBackgroundService.seekCallback === serviceSeekCallback) {
             MusicBackgroundService.seekCallback = null
+        }
+        if (MusicBackgroundService.overlayLifecycleListener === serviceOverlayLifecycleListener) {
+            MusicBackgroundService.overlayLifecycleListener = null
+        }
+        if (MusicBackgroundService.overlayConfigurationChangedListener === serviceOverlayConfigListener) {
+            MusicBackgroundService.overlayConfigurationChangedListener = null
+        }
+        if (::floatingOverlayController.isInitialized) {
+            floatingOverlayController.release()
         }
         activeOfflineMediaPlayerRef = null
         if (::audioFxManager.isInitialized) {
