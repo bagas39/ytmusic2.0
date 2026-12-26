@@ -309,4 +309,34 @@ class BackgroundPlaybackResilienceTest {
         }
         assertEquals(listOf(true, false), lifecycleEvents)
     }
+
+    @Test
+    fun musicBackgroundService_releasesLocksEvenWhenOverlayLifecycleListenerThrows() {
+        val context = RuntimeEnvironment.getApplication()
+        MusicBackgroundService.controlCallback = {}
+        MusicBackgroundService.overlayLifecycleListener = { running ->
+            if (!running) throw RuntimeException("overlay failure")
+        }
+        val controller = Robolectric.buildService(MusicBackgroundService::class.java).create()
+        val service = controller.get()
+        try {
+            controller.withIntent(
+                Intent(context, MusicBackgroundService::class.java).apply {
+                    action = MusicBackgroundService.ACTION_UPDATE_SONG
+                    putExtra(MusicBackgroundService.EXTRA_TITLE, "Plug In Baby")
+                    putExtra(MusicBackgroundService.EXTRA_IS_PLAYING, true)
+                }
+            ).startCommand(0, 1)
+            assertTrue(service.isCpuWakeLockHeldForTest)
+            assertTrue(service.isWifiLockHeldForTest)
+
+            controller.destroy()
+            assertFalse(MusicBackgroundService.isRunning)
+            assertFalse(service.isCpuWakeLockHeldForTest)
+            assertFalse(service.isWifiLockHeldForTest)
+        } finally {
+            MusicBackgroundService.overlayLifecycleListener = null
+            MusicBackgroundService.controlCallback = null
+        }
+    }
 }

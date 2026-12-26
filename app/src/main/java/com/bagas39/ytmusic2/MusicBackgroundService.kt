@@ -136,12 +136,16 @@ class MusicBackgroundService : Service() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             startForegroundSafely(buildNotification())
         }
-        overlayLifecycleListener?.invoke(true)
+        try {
+            overlayLifecycleListener?.invoke(true)
+        } catch (_: Exception) {}
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
-        overlayConfigurationChangedListener?.invoke()
+        try {
+            overlayConfigurationChangedListener?.invoke()
+        } catch (_: Exception) {}
     }
 
     private fun initMediaSession() {
@@ -517,7 +521,9 @@ class MusicBackgroundService : Service() {
         isDestroyed = true
         isRunning = false
         isForegroundStarted = false
-        overlayLifecycleListener?.invoke(false)
+        try {
+            overlayLifecycleListener?.invoke(false)
+        } catch (_: Exception) {}
         artworkLoadJob?.cancel()
         artworkLoadJob = null
         serviceScope.cancel()

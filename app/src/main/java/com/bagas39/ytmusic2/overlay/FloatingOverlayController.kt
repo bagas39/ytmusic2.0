@@ -202,9 +202,6 @@ class FloatingOverlayController(
             // safe detach
             try {
                 host.removeViewImmediate(view)
-            } catch (_: SecurityException) {
-            } catch (_: WindowManager.BadTokenException) {
-            } catch (_: IllegalArgumentException) {
             } catch (_: Exception) {
             }
         }
@@ -255,15 +252,7 @@ class FloatingOverlayController(
         } catch (_: SecurityException) {
             attachedView = null
             attachedParams = null
-            _state.update { it.copy(isOverlayAttached = false) }
-        } catch (_: WindowManager.BadTokenException) {
-            attachedView = null
-            attachedParams = null
-            _state.update { it.copy(isOverlayAttached = false) }
-        } catch (_: IllegalArgumentException) {
-            attachedView = null
-            attachedParams = null
-            _state.update { it.copy(isOverlayAttached = false) }
+            _state.update { it.copy(isOverlayAttached = false, hasPermission = false) }
         } catch (_: Exception) {
             attachedView = null
             attachedParams = null
@@ -301,10 +290,8 @@ class FloatingOverlayController(
             screenWidth = bounds.widthPx,
             screenHeight = bounds.heightPx
         )
-        val targetType = resolveOverlayWindowType(sdkIntProvider())
         val targetFlags = resolveOverlayWindowFlags(current.isLocked)
-        val changed = params.type != targetType ||
-            params.flags != targetFlags ||
+        val changed = params.flags != targetFlags ||
             params.width != widthPx ||
             params.height != heightPx ||
             params.x != clamped.x ||
@@ -312,7 +299,6 @@ class FloatingOverlayController(
             params.alpha != current.alpha
         if (!changed) return
 
-        params.type = targetType
         params.flags = targetFlags
         params.width = widthPx
         params.height = heightPx
@@ -324,10 +310,7 @@ class FloatingOverlayController(
             _state.update { it.copy(positionX = clamped.x, positionY = clamped.y) }
         } catch (_: SecurityException) {
             detachOverlay()
-        } catch (_: WindowManager.BadTokenException) {
-            detachOverlay()
-        } catch (_: IllegalArgumentException) {
-            detachOverlay()
+            _state.update { it.copy(hasPermission = false) }
         } catch (_: Exception) {
             detachOverlay()
         }

@@ -64,6 +64,7 @@ import com.bagas39.ytmusic2.stats.ListeningStatsManager
 import com.bagas39.ytmusic2.stats.StatsTimeWindow
 import com.bagas39.ytmusic2.webview.StreamMediaOptimizer
 import com.bagas39.ytmusic2.ui.dialog.AppDialogManager
+import com.bagas39.ytmusic2.ui.theme.isAndroidTvDevice
 import com.bagas39.ytmusic2.ui.view.ActiveTrackSummary
 import com.bagas39.ytmusic2.ui.view.PlayerUiViewModel
 import com.bagas39.ytmusic2.ui.view.PlayerViewController
@@ -189,9 +190,15 @@ class AppCoordinator(private val activity: AppCompatActivity) {
     }
 
     private val serviceOverlayLifecycleListener: (Boolean) -> Unit = { running ->
-        launchOnMainIfActive {
+        if (!running) {
             if (::floatingOverlayController.isInitialized) {
-                floatingOverlayController.setServiceRunning(running)
+                floatingOverlayController.setServiceRunning(false)
+            }
+        } else {
+            launchOnMainIfActive {
+                if (::floatingOverlayController.isInitialized) {
+                    floatingOverlayController.setServiceRunning(true)
+                }
             }
         }
     }
@@ -215,6 +222,7 @@ class AppCoordinator(private val activity: AppCompatActivity) {
     }
 
     fun setFloatingOverlayEnabled(enabled: Boolean) {
+        if (activity.isAndroidTvDevice()) return
         floatingOverlayEnabledTouchedByUser = true
         if (::floatingOverlayController.isInitialized) {
             floatingOverlayController.setEnabled(enabled)
@@ -225,6 +233,7 @@ class AppCoordinator(private val activity: AppCompatActivity) {
     }
 
     fun setFloatingLyricsLocked(locked: Boolean) {
+        if (activity.isAndroidTvDevice()) return
         floatingLyricsLockedTouchedByUser = true
         if (::floatingOverlayController.isInitialized) {
             floatingOverlayController.setLocked(locked)
@@ -235,6 +244,7 @@ class AppCoordinator(private val activity: AppCompatActivity) {
     }
 
     fun setFloatingLyricsScale(scale: Float) {
+        if (activity.isAndroidTvDevice()) return
         val clamped = AppSettings.clampFloatingLyricsScale(scale)
         floatingLyricsScaleTouchedByUser = true
         if (::floatingOverlayController.isInitialized) {
@@ -246,6 +256,7 @@ class AppCoordinator(private val activity: AppCompatActivity) {
     }
 
     fun setFloatingLyricsAlpha(alpha: Float) {
+        if (activity.isAndroidTvDevice()) return
         val clamped = AppSettings.clampFloatingLyricsAlpha(alpha)
         floatingLyricsAlphaTouchedByUser = true
         if (::floatingOverlayController.isInitialized) {
@@ -2006,13 +2017,19 @@ class AppCoordinator(private val activity: AppCompatActivity) {
 
     fun onPause() = handleBackgroundTransition()
 
-    fun onStop() = handleBackgroundTransition()
+    fun onStop() {
+        handleBackgroundTransition()
+        if (::floatingOverlayController.isInitialized) {
+            if (activity.isFinishing || activity.isDestroyed) {
+                floatingOverlayController.detachOverlay()
+            } else {
+                floatingOverlayController.setAppInForeground(false)
+            }
+        }
+    }
 
     private fun handleBackgroundTransition() {
         isActivityVisible = false
-        if (::floatingOverlayController.isInitialized) {
-            floatingOverlayController.setAppInForeground(false)
-        }
         if (::playbackSession.isInitialized) {
             playbackSession.setActivityVisible(false)
         }

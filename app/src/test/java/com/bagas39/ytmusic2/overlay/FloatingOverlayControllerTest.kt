@@ -12,9 +12,11 @@ import android.widget.FrameLayout
 import androidx.compose.ui.platform.ComposeView
 import com.bagas39.ytmusic2.ui.theme.isAndroidTvDevice
 import com.bagas39.ytmusic2.util.PermissionHelper
+import java.lang.reflect.Modifier
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -197,14 +199,26 @@ class FloatingOverlayControllerTest {
         controller.setServiceRunning(true)
         controller.setAppInForeground(false)
         assertFalse(controller.state.value.isOverlayAttached)
+        assertFalse(controller.state.value.hasPermission)
 
         host.addThrowable = null
         controller.syncVisibility()
         assertTrue(controller.state.value.isOverlayAttached)
+        assertTrue(controller.state.value.hasPermission)
 
         host.updateThrowable = IllegalArgumentException("stale window")
         controller.setLocked(true)
         assertFalse(controller.state.value.isOverlayAttached)
+
+        host.updateThrowable = null
+        controller.setLocked(false)
+        controller.syncVisibility()
+        assertTrue(controller.state.value.isOverlayAttached)
+
+        host.updateThrowable = SecurityException("revoked")
+        controller.setLocked(true)
+        assertFalse(controller.state.value.isOverlayAttached)
+        assertFalse(controller.state.value.hasPermission)
     }
 
     @Test
@@ -339,14 +353,15 @@ class FloatingOverlayControllerTest {
 
         val view = host.lastView
         assertNotNull(view)
+        assertSame(activity.applicationContext, view?.context)
         assertFalse(view is ComposeView)
         assertTrue(view is FrameLayout)
 
-        val retainsActivity = FloatingOverlayController::class.java.declaredFields.any { field ->
-            field.isAccessible = true
-            referencesTarget(field.get(controller), activity, mutableSetOf())
-        }
+        val retainsActivity = retainsReference(controller, activity)
         assertFalse(retainsActivity)
+
+        val defaultController = FloatingOverlayController(context = activity)
+        assertFalse(retainsReference(defaultController, activity))
     }
 
     private fun createPhoneController(
@@ -377,28 +392,41 @@ class FloatingOverlayControllerTest {
         pm.setSystemFeature(PackageManager.FEATURE_LEANBACK, true)
     }
 
-    private fun referencesTarget(
-        value: Any?,
-        target: Any,
-        visited: MutableSet<Int>
-    ): Boolean {
-        if (value == null) return false
-        if (value === target) return true
-        val id = System.identityHashCode(value)
-        if (!visited.add(id)) return false
-        val cls = value.javaClass
-        if (cls.isPrimitive || value is String || value is Number || value is Boolean) return false
-        if (value is Context) return false
-        if (cls.name.startsWith("kotlinx.coroutines.")) return false
-        return cls.declaredFields.any { field ->
-            try {
-                field.isAccessible = true
-                val nested = field.get(value)
-                referencesTarget(nested, target, visited)
-            } catch (_: Exception) {
-                false
+    private fun retainsReference(root: Any, target: Any): Boolean {
+        val visited = mutableSetOf<Int>()
+        val queue = ArrayDeque<Any>()
+        queue.addLast(root)
+        while (queue.isNotEmpty()) {
+            val value = queue.removeFirst()
+            if (value === target) return true
+            val id = System.identityHashCode(value)
+            if (!visited.add(id)) continue
+            val cls = value.javaClass
+            if (cls.isPrimitive || value is String || value is Number || value is Boolean) continue
+            if (value is Context) continue
+            if (cls.name.startsWith("kotlinx.coroutines.")) continue
+            if (cls.isArray && !cls.componentType.isPrimitive) {
+                val array = value as Array<*>
+                for (element in array) {
+                    if (element != null) queue.addLast(element)
+                }
+                continue
+            }
+            var current: Class<*>? = cls
+            while (current != null && current != Any::class.java) {
+                for (field in current.declaredFields) {
+                    if (Modifier.isStatic(field.modifiers)) continue
+                    try {
+                        field.isAccessible = true
+                        val nested = field.get(value) ?: continue
+                        queue.addLast(nested)
+                    } catch (_: Exception) {
+                    }
+                }
+                current = current.superclass
             }
         }
+        return false
     }
 
     private class FakeOverlayWindowHost : OverlayWindowHost {
